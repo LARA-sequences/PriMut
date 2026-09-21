@@ -50,6 +50,9 @@ PAGE_HELP: dict[str, str] = {
 <li><b>Pick a saved variant</b> &mdash; open the
     <a href="primut://DatabankPage">Variant Databank</a> to load a previously
     designed variant and its mutations.</li>
+<li><b>Resume a previous run</b> &mdash; the <b>Recent workflows</b> list below
+    shows your last saved runs (with their PDB / UniProt source); click
+    <b>Recall</b> to restore a run's inputs and re-show its protocol.</li>
 </ul>
 <p>Once a template is chosen, the workflow flows through
 <a href="primut://InputPage">User Input</a> &rarr; primer design &rarr;

@@ -24,6 +24,7 @@ from primut.gui.widgets import PlaceholderTextEdit, ScrollableFrame, SequenceVie
 
 if TYPE_CHECKING:
     from primut.gui.app import MutagenesisApp
+    from primut.gui.pages.primer_page import PrimerPage
     from primut.gui.pages.protocol_page import ProtocolPage
 
 
@@ -371,8 +372,11 @@ class InputPage(ScrollableFrame):
                 protein = translated
 
         def _work() -> dict[str, Any]:
+            from pathlib import Path
+
             from primut.core.build_order import BuildOrderPlanner
             from primut.core.primer_design import PrimerGenerator
+            from primut.io import primer_io
             from primut.protocol import export_protocol
             from primut.protocol_html import render_html
 
@@ -391,6 +395,11 @@ class InputPage(ScrollableFrame):
             )
             protocol = planner.plan()
             result = export_protocol(protocol, out_dir, html=True, pdf=True, json=True)
+            # Persist the primer sets so the Primer page can list them (the CLI
+            # does the same; the GUI previously only wrote the protocol files).
+            out_path = Path(out_dir)
+            out_path.mkdir(parents=True, exist_ok=True)
+            primer_io.primer_sets_to_json(primer_sets, out_path / primer_io.PRIMER_JSON_FILENAME)
             return {
                 "protocol": protocol,
                 "html": render_html(protocol),
@@ -417,6 +426,17 @@ class InputPage(ScrollableFrame):
 
         page = self._app._page("ProtocolPage")
         return page if isinstance(page, ProtocolPage) else None
+
+    def _primer_page(self) -> PrimerPage | None:
+        """
+        Return the Primer page, or ``None`` if it is not available.
+
+        :return: the :class:`PrimerPage` widget, or ``None``.
+        """
+        from primut.gui.pages.primer_page import PrimerPage
+
+        page = self._app._page("PrimerPage")
+        return page if isinstance(page, PrimerPage) else None
 
     def _on_workflow_done(
         self,
@@ -449,6 +469,9 @@ class InputPage(ScrollableFrame):
         protocol = result["protocol"]
         html = result["html"]
         out_dir = self._output_edit.text().strip() or "."
+        # Remember the export location so the Primer list and "Open HTML in
+        # browser" find the files this run just wrote.
+        self._app.output_dir = out_dir
 
         # Persist the workflow so it can be recalled later.
         base_name = prefix.replace("-", " ").strip() or "workflow"
@@ -479,6 +502,10 @@ class InputPage(ScrollableFrame):
         if protocol_page is not None:
             protocol_page.show_protocol_html(html, protocol)
             self._app.show_frame("ProtocolPage")
+        # Refresh the primer list with this run's primer sets.
+        primer_page = self._primer_page()
+        if primer_page is not None:
+            primer_page._refresh()
         self._refresh_workflows()
         self._status_label.setText(
             f"Workflow complete — saved as {name!r}. Protocol shown below; files in {out_dir} (e.g. {HTML_FILENAME})."
@@ -503,43 +530,38 @@ class InputPage(ScrollableFrame):
             self._workflows_combo.setCurrentText(current)
         self._workflows_combo.blockSignals(False)
 
+    def load_workflow_inputs(self, payload: dict[str, Any]) -> None:
+        """
+        Populate the input widgets from a saved-workflow payload.
+
+        :param payload: a dictionary as returned by
+            :func:`primut.io.workflow_io.workflow_payload`.
+        """
+        if payload.get("dna"):
+            self._dna_box.set_content(payload["dna"])
+        if payload.get("mutations"):
+            self._mutations_box.set_content(payload["mutations"])
+        self._prefix_edit.setText(payload.get("variant_prefix") or "")
+        self._max_muts_spin.setValue(int(payload.get("max_mutations_per_step") or 1))
+        mode_idx = self._mode_combo.findText(payload.get("protocol_mode") or "")
+        if mode_idx >= 0:
+            self._mode_combo.setCurrentIndex(mode_idx)
+        if payload.get("pdb_code"):
+            self._pdb_edit.setText(payload["pdb_code"])
+        if payload.get("uniprot_accession"):
+            self._uniprot_edit.setText(payload["uniprot_accession"])
+
     def _recall_workflow(self) -> None:
         """Restore the selected saved workflow's inputs and show its protocol."""
-        from primut.io import workflow_io
-
         name = self._workflows_combo.currentText()
         if not name:
             self._status_label.setText("No saved workflow selected.")
             return
-        workflow = workflow_io.load_workflow(self._app.engine, name)
-        if workflow is None:
-            self._status_label.setText(f"Saved workflow {name!r} not found.")
-            return
-        payload = workflow_io.workflow_payload(workflow)
-        if payload["dna"]:
-            self._dna_box.set_content(payload["dna"])
-        if payload["mutations"]:
-            self._mutations_box.set_content(payload["mutations"])
-        self._prefix_edit.setText(payload["variant_prefix"])
-        self._max_muts_spin.setValue(payload["max_mutations_per_step"])
-        mode_idx = self._mode_combo.findText(payload["protocol_mode"])
-        if mode_idx >= 0:
-            self._mode_combo.setCurrentIndex(mode_idx)
-        if payload["pdb_code"]:
-            self._pdb_edit.setText(payload["pdb_code"])
-        if payload["uniprot_accession"]:
-            self._uniprot_edit.setText(payload["uniprot_accession"])
-        # Show the saved protocol's HTML in the window.
-        if payload["html"]:
-            protocol_page = self._protocol_page()
-            if protocol_page is not None:
-                protocol_page.show_protocol_html(payload["html"], payload["protocol"])
-                self._app.show_frame("ProtocolPage")
+        if self._app.recall_workflow(name):
+            self._workflows_combo.setCurrentText(name)
             self._status_label.setText(f"Recalled workflow {name!r}; its protocol is shown.")
         else:
-            self._status_label.setText(
-                f"Recalled workflow {name!r} inputs (no saved protocol — re-run to generate one)."
-            )
+            self._status_label.setText(f"Saved workflow {name!r} not found.")
 
     def _delete_workflow(self) -> None:
         """Delete the selected saved workflow."""

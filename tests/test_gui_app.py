@@ -709,6 +709,43 @@ def test_workflow_run_saves_and_shows_html(app_instance, qapp, template_dna, tmp
     if protocol_page._html_view.backend == "textbrowser":
         assert "3FCR-01" in protocol_page._html_view.to_text()
 
+    # The export location was recorded, and the protocol + primer files exist there.
+    from pathlib import Path
+
+    from primut.io.primer_io import PRIMER_JSON_FILENAME
+    from primut.protocol import HTML_FILENAME, JSON_FILENAME
+
+    assert app_instance.output_dir == str(tmp_path / "out")
+    out_dir = Path(app_instance.output_dir)
+    assert (out_dir / HTML_FILENAME).exists()
+    assert (out_dir / JSON_FILENAME).exists()
+    assert (out_dir / PRIMER_JSON_FILENAME).exists()
+    # The Primer page now lists this run's primer sets.
+    primer_page = app_instance._page("PrimerPage")
+    assert "No primer sets yet" not in primer_page._list.get_content()
+    assert "Fwd" in primer_page._list.get_content()
+
+
+def test_protocol_page_open_html_uses_output_dir(app_instance, qapp, tmp_path, monkeypatch) -> None:
+    """'Open HTML in browser' targets the last run's output directory."""
+    import webbrowser
+
+    from primut.gui.pages.protocol_page import ProtocolPage
+    from primut.protocol import HTML_FILENAME
+
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / HTML_FILENAME).write_text("<html>doc</html>", encoding="utf-8")
+    app_instance.output_dir = str(out_dir)
+    page = app_instance._page("ProtocolPage")
+    assert isinstance(page, ProtocolPage)
+    page._open_html()
+    qapp.processEvents()
+    assert len(opened) == 1
+    assert HTML_FILENAME in opened[0]
+
 
 def test_workflow_recall_restores_inputs(app_instance, qapp) -> None:
     """Recalling a saved workflow restores its inputs and shows its protocol."""
@@ -780,3 +817,79 @@ def test_workflow_delete(app_instance, qapp) -> None:
     qapp.processEvents()
     assert workflow_io.load_workflow(app_instance.engine, "todelete") is None
     assert len(workflow_io.list_workflows(app_instance.engine)) == count_before
+
+
+def test_app_recall_workflow(app_instance, qapp) -> None:
+    """The app-level recall helper restores inputs and shows the protocol."""
+    from primut.io import workflow_io
+    from primut.protocol_html import render_html
+    from primut.protocol_model import Protocol
+
+    protocol = Protocol(title="App Recall", variant_prefix="APP-", final_variants=[])
+    html = render_html(protocol)
+    workflow_io.save_workflow(
+        app_instance.engine,
+        name="apprecall",
+        dna="ATGCGTAA",
+        mutations="K2N",
+        variant_prefix="APP-",
+        pdb_code="2XYZ",
+        uniprot_accession="P12345",
+        protocol=protocol,
+        html=html,
+    )
+    assert app_instance.recall_workflow("apprecall") is True
+    qapp.processEvents()
+    input_page = app_instance._page("InputPage")
+    assert input_page._dna_box.get_content() == "ATGCGTAA"
+    assert input_page._pdb_edit.text() == "2XYZ"
+    protocol_page = app_instance._page("ProtocolPage")
+    assert protocol_page._html == html
+    assert app_instance._current_page_name() == "ProtocolPage"
+    # Unknown names are reported as not-found (False).
+    assert app_instance.recall_workflow("no-such-workflow") is False
+
+
+def test_selection_page_recent_workflows(app_instance, qapp) -> None:
+    """The home page lists recent saved workflows and can recall them."""
+    from primut.gui.pages.selection_page import SelectionPage
+    from primut.io import workflow_io
+    from primut.protocol_html import render_html
+    from primut.protocol_model import Protocol
+
+    home = app_instance._page("SelectionPage")
+    assert isinstance(home, SelectionPage)
+
+    # Empty state first.
+    home._refresh_recent()
+    qapp.processEvents()
+
+    protocol = Protocol(title="Home Recall", variant_prefix="HME-", final_variants=[])
+    html = render_html(protocol)
+    workflow_io.save_workflow(
+        app_instance.engine,
+        name="homerecall",
+        dna="ATGAAATAG",
+        mutations="L3A",
+        variant_prefix="HME-",
+        pdb_code="3ABC",
+        protocol=protocol,
+        html=html,
+    )
+    home._refresh_recent()
+    qapp.processEvents()
+
+    # The workflow (and its provenance) is listed.
+    from PySide6.QtWidgets import QLabel
+
+    labels = [w.text() for w in home._recent_container.findChildren(QLabel)]
+    assert any("homerecall" in t for t in labels), f"workflow not listed: {labels}"
+    assert any("3ABC" in t for t in labels), "PDB provenance not shown"
+
+    # Recalling from the home page restores inputs and shows the protocol.
+    assert app_instance.recall_workflow("homerecall") is True
+    qapp.processEvents()
+    input_page = app_instance._page("InputPage")
+    assert input_page._dna_box.get_content() == "ATGAAATAG"
+    protocol_page = app_instance._page("ProtocolPage")
+    assert protocol_page._html == html

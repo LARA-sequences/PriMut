@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -148,6 +149,17 @@ class SelectionPage(ScrollableFrame):
         diagram_row.setMinimumWidth(0)
         layout.addWidget(diagram_row)
 
+        # Recent saved workflows: recall a previous run straight from the home
+        # page. The list is refreshed each time this page is shown.
+        recent_heading = QLabel("Recent workflows")
+        recent_heading.setStyleSheet(f"color: {palette.fg}; font-size: {round(15 * s)}px; font-weight: bold;")
+        layout.addWidget(recent_heading, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._recent_container = QWidget()
+        self._recent_layout = QVBoxLayout(self._recent_container)
+        self._recent_layout.setContentsMargins(0, 0, 0, 0)
+        self._recent_layout.setSpacing(round(6 * s))
+        layout.addWidget(self._recent_container)
+
         # Task cards.
         for title, description, target in self.TASKS:
             card = QFrame()
@@ -186,3 +198,71 @@ class SelectionPage(ScrollableFrame):
         :param page_name: the page class name to show.
         """
         self._app.show_frame(page_name)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        """Refresh the recent-workflows list each time the home page is shown."""
+        super().showEvent(event)
+        self._refresh_recent()
+
+    def _refresh_recent(self, limit: int = 5) -> None:
+        """
+        Rebuild the recent-workflows list from the database.
+
+        :param limit: the maximum number of workflows to show (most recent first).
+        """
+        from primut.io import workflow_io
+
+        while self._recent_layout.count():
+            item = self._recent_layout.takeAt(0)
+            if item is None:
+                break
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        try:
+            workflows = workflow_io.list_workflows(self._app.engine)[:limit]
+        except Exception:
+            workflows = []
+
+        if not workflows:
+            empty = WrappingLabel("No saved workflows yet. Run one from User Input and it will appear here.")
+            empty.setWordWrap(True)
+            palette = self._app.active_palette
+            empty.setStyleSheet(
+                f"color: {palette.fg_secondary}; font-size: {max(12, round(12 * self._app._ui_scale))}px;"
+            )
+            self._recent_layout.addWidget(empty)
+            return
+
+        palette = self._app.active_palette
+        s = self._app._ui_scale
+        for wf in workflows:
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(round(12 * s), round(8 * s), round(12 * s), round(8 * s))
+            row_layout.setSpacing(round(10 * s))
+            when = wf.created_at.strftime("%Y-%m-%d %H:%M")
+            name_label = QLabel(f"{wf.name}  ({when})")
+            name_label.setStyleSheet(f"color: {palette.fg}; font-size: {round(13 * s)}px; font-weight: bold;")
+            row_layout.addWidget(name_label)
+            details = "  ·  ".join(
+                part
+                for part in (
+                    wf.variant_prefix or None,
+                    wf.mutations or None,
+                    f"PDB {wf.pdb_code}" if wf.pdb_code else None,
+                    f"UniProt {wf.uniprot_accession}" if wf.uniprot_accession else None,
+                )
+                if part
+            )
+            detail_label = QLabel(details or "—")
+            detail_label.setWordWrap(True)
+            detail_label.setStyleSheet(f"color: {palette.fg_secondary}; font-size: {round(12 * s)}px;")
+            row_layout.addWidget(detail_label, 1)
+            recall = QPushButton("Recall  →")
+            recall.setCursor(Qt.CursorShape.PointingHandCursor)
+            recall.setToolTip("Restore this workflow's inputs and show its protocol")
+            recall.clicked.connect(lambda _checked=False, name=wf.name: self._app.recall_workflow(name))
+            row_layout.addWidget(recall)
+            self._recent_layout.addWidget(row)

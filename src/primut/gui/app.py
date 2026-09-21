@@ -331,6 +331,38 @@ class MutagenesisApp(QMainWindow):
         for label, mutations in databank.items():
             databank_io.add_variant(self.engine, label, mutations)
 
+    def recall_workflow(self, name: str) -> bool:
+        """
+        Recall a saved workflow: restore its inputs and re-show its protocol.
+
+        The User Input page is populated from the stored inputs, and if the
+        workflow has a rendered protocol the Protocol Results page shows it and
+        becomes the active page.
+
+        :param name: the saved workflow name.
+        :return: ``True`` if the workflow was found and recalled, else ``False``.
+        """
+        from primut.gui.pages.input_page import InputPage
+        from primut.gui.pages.protocol_page import ProtocolPage
+        from primut.io import workflow_io
+
+        workflow = workflow_io.load_workflow(self.engine, name)
+        if workflow is None:
+            return False
+        payload = workflow_io.workflow_payload(workflow)
+
+        input_page = self._page("InputPage")
+        if isinstance(input_page, InputPage):
+            input_page.load_workflow_inputs(payload)
+            input_page._refresh_workflows()
+
+        if payload["html"]:
+            protocol_page = self._page("ProtocolPage")
+            if isinstance(protocol_page, ProtocolPage):
+                protocol_page.show_protocol_html(payload["html"], payload["protocol"])
+                self.show_frame("ProtocolPage")
+        return True
+
     # ------------------------------------------------------------------
     # Variant highlighting (border style + badge, not colour alone)
     # ------------------------------------------------------------------
