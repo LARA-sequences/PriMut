@@ -39,6 +39,7 @@ src/primut/
 │   ├── plasmid_annotate.py  # PlasmidAnnotator: restriction-site + feature detection  [biopython]
 │   ├── build_order.py       # BuildOrderPlanner: greedy build-order optimisation  [pure Python]
 │   ├── alignment.py         # Pairwise alignment + mutation extraction from FASTA  [biopython]
+│   ├── graph_svg.py         # Strategy diagrams (primer design, build-order DAG, SLiCE) as pure SVG strings  [pure Python]
 │   └── config.py            # ConfigManager: persistent key-value settings  [pydantic]
 │
 │  ── PROTOCOL (pydantic model + exporters) ──
@@ -51,9 +52,10 @@ src/primut/
 ├── io/
 │   ├── __init__.py
 │   ├── primer_io.py         # Primer CSV/TXT/JSON read/write, SLiCE CSV  [pydantic]
-│   ├── db.py                # SQLModel engine + table models (Variant, WildtypeSequence)  [SQLModel]
+│   ├── db.py                # SQLModel engine + table models (Variant, WildtypeSequence, Workflow) + ALTER TABLE migration  [SQLModel]
 │   ├── databank_io.py       # Variant databank: SQLModel queries + undo  [SQLModel]
-│   ├── wt_io.py             # Wildtype sequence store: SQLModel queries + undo  [SQLModel]
+│   ├── wt_io.py             # Wildtype sequence store (incl. PDB/UniProt provenance): SQLModel queries + undo  [SQLModel]
+│   ├── workflow_io.py       # Saved workflows: save/load/list/delete + recallable payload  [SQLModel]
 │   └── fasta.py             # FASTA parser  [biopython SeqIO]
 │
 │  ── LABELS ──
@@ -62,16 +64,19 @@ src/primut/
 │  ── GUI (PySide6 / Qt 6) ──
 ├── gui/
 │   ├── __init__.py
-│   ├── app.py               # MutagenesisApp: main window, navigation, config
+│   ├── app.py               # MutagenesisApp: main window, navigation, config, recall_workflow()
 │   ├── theme.py             # Colour schemes + colourblind-safe palettes  [pydantic]
-│   ├── widgets.py           # Shared widgets (ScrollableFrame, StatusIndicator, VariantBadge, etc.)
+│   ├── display.py           # Pre-flight display probe (check_display / diagnose_display)
+│   ├── help_content.py      # Context-sensitive per-page help HTML (primut:// links)
+│   ├── widgets.py           # Shared widgets (ScrollableFrame, StatusBadge, SvgImageWidget, ProtocolHtmlView, HelpPanel, etc.)
 │   ├── pages/
 │   │   ├── __init__.py
-│   │   ├── input_page.py    # User Input: DNA, mutations, parameters, workflow trigger
+│   │   ├── selection_page.py    # Home: intro, strategy SVGs, recent-workflow recall
+│   │   ├── input_page.py    # User Input: DNA, mutations, PDB/UniProt provenance, parameters, workflow trigger + saved workflows
 │   │   ├── databank_page.py # Variant Databank: browse, search, edit, delete
 │   │   ├── wt_protein_page.py   # Wildtype Protein display
 │   │   ├── variant_protein_page.py  # Variant Protein display
-│   │   ├── protocol_page.py   # Protocol Results display
+│   │   ├── protocol_page.py   # Protocol Results: in-window HTML view (WebEngine/QTextBrowser) + text summary + export
 │   │   ├── primer_page.py     # Primer list display + editor
 │   │   ├── mutation_extractor_page.py  # FASTA → mutation extraction
 │   │   ├── mutation_failure_page.py    # Mutation Eraser / repair protocol
@@ -687,13 +692,30 @@ class WildtypeSequence(_RecordBase, SQLModel, table=True):
     name: str = Field(unique=True, index=True)        # e.g. "3FCR_WT"
     dna: str
     protein: str | None = None
+    pdb_code: str | None = Field(default=None, index=True)            # provenance, e.g. "4HHB"
+    uniprot_accession: str | None = Field(default=None, index=True)   # provenance, e.g. "P68871"
+
+class Workflow(_RecordBase, SQLModel, table=True):
+    """A saved, recallable run of the complete workflow (inputs + result)."""
+    name: str = Field(unique=True, index=True)        # e.g. "3FCR 20250921-140322"
+    dna: str
+    protein: str | None = None
+    pdb_code: str | None = None
+    uniprot_accession: str | None = None
+    mutations: str
+    variant_prefix: str = ""
+    max_mutations_per_step: int = 1
+    protocol_mode: str = "standard"
+    protocol_json: str | None = None                  # Protocol.to_json()
+    html: str | None = None                           # rendered self-contained HTML
 
 def get_engine(db_path: Path | None = None) -> Engine:
     """Create (or return the cached) SQLModel engine for ``primut.db``."""
-    path = db_path or (Path.home() / ".primut" / "primut.db")
+    path = db_path or _default_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(f"sqlite:///{path}")
     SQLModel.metadata.create_all(engine)  # idempotent schema bootstrap
+    _ensure_columns(engine)               # forward-migrate pre-existing DBs
     return engine
 
 @contextmanager
@@ -706,10 +728,12 @@ def get_session(engine: Engine) -> Iterator[Session]:
 **Why two models, not one:** `WildtypeSequence` (a *template* — the reference frame) and `Variant` (a *constructed mutant* derived from a template) are distinct entities. A `Variant` points **at** its template via `wt_label → WildtypeSequence.name`. Merging them into one table with a `kind` discriminator would force NULL `mutations` on every WT row, NULL `protein` on most variants, and turn the WT→variant reference into a same-table self-join — more coupling for no benefit. The shared `_RecordBase` keeps the common `id`/`created_at`/`modified_at` fields DRY.
 
 **Implementation details:**
-- The `Variant` and `WildtypeSequence` classes (both extending the non-table `_RecordBase`) are the single source of truth for the schema — tables, columns, indexes, and uniqueness constraints are derived from them (no hand-written DDL).
+- The `Variant`, `WildtypeSequence`, and `Workflow` classes (extending the non-table `_RecordBase`) are the single source of truth for the schema — tables, columns, indexes, and uniqueness constraints are derived from them (no hand-written DDL).
 - Each class is simultaneously a SQLAlchemy model and a Pydantic model, so rows are validated on read and type-safe throughout.
 - The engine is created once at app startup (via `get_engine()`) and shared across pages; `get_session()` opens a short-lived transactional `Session` per operation.
-- The database file is `primut.db` (default location `~/.primut/primut.db`, or a project-specific path passed by the GUI).
+- The database file is `primut.db` (default location `~/.primut/primut.db`, or a project-specific path passed by the GUI, or the **`PRIMUT_DB_PATH`** environment variable — `_default_db_path()` checks the override first; the test-suite sets it per session).
+- **Provenance:** `WildtypeSequence` and `Workflow` both carry `pdb_code` / `uniprot_accession` (indexed, nullable) so every stored sequence and every saved run records its template source (spec §2.3, §5).
+- **Forward migration (`_ensure_columns`):** SQLite's `create_all` creates missing tables but never adds columns, so `get_engine()` runs a lightweight migration after the bootstrap: for each table in a small `_MIGRATIONS` mapping (currently `WildtypeSequence → pdb_code, uniprot_accession`), it compares `PRAGMA table_info` against the model and issues `ALTER TABLE … ADD COLUMN` for any missing column, inside one `engine.begin()` transaction. New tables (`workflow`) need no migration — `create_all` makes them. Verified against a pre-migration database file.
 - No WAL pragma needed: SQLModel/SQLAlchemy manages transactions; the GUI is single-writer.
 
 ### 5.3 `src/primut/io/databank_io.py`
@@ -760,7 +784,23 @@ def get_session(engine: Engine) -> Iterator[Session]:
 - Called automatically at app startup if the `variants` table is empty and a legacy JSON exists.
 - The user is notified via a status message: "Migrated N variants from legacy JSON format."
 
-### 5.7 Tests
+### 5.7 `src/primut/io/workflow_io.py`
+
+**Responsibility:** persistence API for saved workflows (spec §5), built on the `Workflow` SQLModel. Every completed GUI run is stored here; recall reads it back.
+
+| Function | Signature | Notes |
+|---|---|---|
+| `save_workflow(engine, *, name, dna, protein, pdb_code, uniprot_accession, mutations, variant_prefix, max_mutations_per_step, protocol_mode, protocol, html) -> Workflow` | | Upsert by unique `name`; stores `protocol_json = protocol.to_json()` and the rendered `html` (both nullable — a workflow can be saved without a protocol). |
+| `load_workflow(engine, name) -> Workflow \| None` | | Fetch by name. |
+| `get_workflow(engine, id) -> Workflow \| None` | | Fetch by primary key. |
+| `list_workflows(engine) -> list[Workflow]` | | All workflows, newest first (Python-side sort on `created_at`, descending). |
+| `unique_workflow_name(engine, name) -> str` | | De-duplicates auto-generated names (`name`, `name-2`, `name-3`, …). |
+| `delete_workflow(engine, name) -> bool` | | Delete by name; `True` if a row was removed. |
+| `workflow_payload(workflow) -> dict` | | Recallable snapshot: inputs + provenance + a reconstructed `Protocol` (via `Protocol.from_dict` on `protocol_json`, degrading to `None` on corrupt JSON) + the stored `html`. |
+
+The GUI auto-names a run `<prefix-with-dashes> <YYYYmmdd-HHMMSS>` (uniquified via `unique_workflow_name`).
+
+### 5.8 Tests
 
 - `tests/test_primer_io.py`
 - `tests/test_db.py` — SQLModel schema bootstrap, CRUD, session lifecycle (use an in-memory SQLite engine: `sqlite://` or `sqlite:///:memory:`)
@@ -768,6 +808,7 @@ def get_session(engine: Engine) -> Iterator[Session]:
 - `tests/test_wt_io.py`
 - `tests/test_fasta.py`
 - `tests/test_migration.py` — legacy JSON → SQLModel migration
+- `tests/test_workflow_persistence.py` — workflow save/load/list/delete round-trips, provenance columns, protocol-JSON round-trip, corrupt-JSON tolerance, old-schema `ALTER TABLE` migration, `PRIMUT_DB_PATH` override
 
 ---
 
@@ -865,6 +906,7 @@ def colorblind_safe(scheme: ColorScheme) -> bool:
 | `PlaceholderTextEdit` | A `QPlainTextEdit` with placeholder text and `get_content()`/`set_content()` accessors. |
 | `StatusBadge` | Badge for modified ("MOD") or repair ("REPAIR") variants. Uses border style (solid / dashed) + text label, not colour alone. |
 | `SvgImageWidget` | A clickable `QWidget` that rasterises an SVG document into a `QPixmap` via Qt's native `QSvgRenderer` (no external rasteriser required). Emits a `clicked` signal on a left-button press and shows a hover highlight — used as a module selector on the selection page. |
+| `ProtocolHtmlView` | Renders the self-contained protocol HTML inside the window (spec §6.2). Backend is a `QWebEngineView` (white page background, `loadFinished` signal) when the platform provides one, and a `QTextBrowser` fallback when the Qt platform is `offscreen` (CI / headless) or the webengine module is unavailable. `set_html(html)` loads the document; `backend` reports which renderer is active; `to_text()` exposes the text (for the offscreen tests). The in-window document is byte-identical to the exported / stored HTML. |
 
 ### 6.3 `src/primut/gui/app.py`
 
@@ -877,6 +919,7 @@ class MutagenesisApp(QMainWindow):
     def show_frame(self, page_class_name: str) -> None: ...
     def get_databank(self) -> dict[str, str]: ...   # from the SQLModel databank
     def save_databank(self, databank: dict[str, str]) -> None: ...  # to the SQLModel databank
+    def recall_workflow(self, name: str) -> bool: ...  # restore a saved run's inputs + re-show its protocol
     def mark_variants_modified(self, updated_ids: set, new_repair_ids: set) -> None: ...
     def is_variant_modified(self, variant_id: str) -> bool: ...
     def is_variant_repair(self, variant_id: str) -> bool: ...
@@ -951,6 +994,7 @@ def main(argv: list[str] | None = None) -> int:
   - The SVG is rasterised for display by Qt's native `QSvgRenderer` (no external rasteriser required), so it works on every platform.
 - **Clickable module selectors.** Each strategy diagram is a clickable `SvgImageWidget` (emits a `clicked` signal on a left-button press, with a hover highlight): clicking primer-design → Primer page, build-order → User Input, SLiCE → SLiCE Designer.
 - A set of **task cards** (title + plain-language explanation + an "Open …" button) for: User Input, Primer Design, Build Order, SLiCE Assembly, Variant Databank, and Protocol Results. Clicking a card navigates to the corresponding page.
+- **Recent workflows** (spec §5A.1a) — the last 5 saved runs (`workflow_io.list_workflows`, newest first), refreshed in `showEvent` each time the page appears. Each row shows name + timestamp, variant prefix, target mutations, and PDB/UniProt provenance, plus a **Recall** button that calls `app.recall_workflow(name)`. When the database has no workflows, a one-line "No saved workflows yet" hint is shown instead.
 
 **Layout:** the window uses a **narrow left menu** (≈168 px) and a **wide content area** so the strategy diagrams render at a comfortable, readable size.
 
@@ -999,8 +1043,10 @@ The selected scheme is saved to `ConfigManager` on change.
 - Output directory selection (`filedialog.askdirectory`)
 - DNA sequence text box (with placeholder)
 - Sequence management: Save Sequence, Load/Manage Sequences, Undo Sequence Changes
+- **Provenance fields:** PDB code + UniProt accession, with **Fetch** (retrieves the template via Bio.Entrez/Bio.PDB and records the identifiers with the run)
 - Mutations per variant text box (one variant per line, comma-separated mutations)
-- Parameters: Max mutations per step (1 or 2), Variant prefix, Skip databank checkbox
+- Parameters: Max mutations per step (1 or 2), Variant prefix, Skip databank checkbox, Protocol mode (standard / colony-based)
+- **Saved workflows row** (spec §5): a combo of `workflow_io.list_workflows(...)` names with **Recall** / **Delete** / **Refresh** buttons — recalling populates every input field from the stored payload and re-shows the saved protocol via `app.recall_workflow(name)`
 - Action buttons: Run Complete Workflow, Undo Last Change
 - Status label
 
@@ -1018,6 +1064,13 @@ def _run_workflow(self) -> None:
     # 8. Update databank
     # 9. Refresh DatabankPage
 ```
+
+**On run completion (`_on_workflow_done`, GUI thread):**
+
+1. **Persist the workflow** — `workflow_io.save_workflow` upserts a `Workflow` row auto-named `<prefix> <YYYYmmdd-HHMMSS>` (uniquified), carrying the sequence, PDB/UniProt provenance, mutations, parameters, `protocol_json`, and the rendered `html`. A DB failure only changes the status note — the run itself succeeded.
+2. **Show the protocol in-window** — `ProtocolPage.show_protocol_html(html, protocol)` and switch to the Protocol page (spec §6.2).
+3. **Write `primer_sets.json`** into the output directory and point `app.output_dir` at it, so the Primer page lists this run's sets and "Open HTML in browser" finds the exported file; the Primer page is refreshed.
+4. Status: "Workflow complete — saved as '…'. Protocol shown below; files in …".
 
 ### 6.6 `src/primut/gui/pages/databank_page.py`
 
@@ -1054,6 +1107,9 @@ def _run_workflow(self) -> None:
 - Display step-by-step protocol
 - Final variants overview
 - All produced variants
+- **In-window HTML view** (spec §6.2): a `QStackedWidget` switches between the plain-text summary (`PlaceholderTextEdit`) and a `ProtocolHtmlView` showing the rendered self-contained HTML document — same string as the exported file and the one stored on the `Workflow` row. Checkable **HTML view / Text view** toggle buttons select the pane.
+- `show_protocol_html(html, protocol)` (public): stores the HTML, switches to the HTML view, loads it into `ProtocolHtmlView`, and re-renders the text summary when a `Protocol` is supplied. Called by the Input page after a run and by `app.recall_workflow()` after a recall.
+- **Open HTML in browser**: opens `<app.output_dir>/mutagenesis_protocol.html` (the most recent run's export directory) in the default browser for printing to PDF.
 
 ### 6.10 `src/primut/gui/pages/primer_page.py`
 
@@ -1243,37 +1299,46 @@ def main() -> None:
 - [x] Verify `pyproject.toml` includes all runtime dependencies (`biopython`, `primer3-py`, `pydantic`, `sqlmodel`, `PySide6`)
 - [x] Run `uv lock` to pin all resolved versions in `uv.lock` (pycrucible pinned)
 - [x] No manual `.spec` file needed — PyCrucible reads `pyproject.toml` and `uv.lock` directly
+- [x] Add the `[tool.pycrucible]` section to `pyproject.toml`:
+  - `entrypoint = "src/primut/__main__.py"` (the same code path as `primut` / `python -m primut`; PyCrucible's source mode expects a file, not a console-script name — a bare `entrypoint = "primut"` is looked up as a file and fails). Runtime arguments pass through (e.g. `primut.exe --cli primer …`).
+  - `options.extract_to_temp = true` — the payload extracts to a temp directory at runtime, so the executable also works from read-only install locations.
+  - `patterns` — embed `**/*.py` + `README.md` (required: `readme =` in `pyproject.toml` must resolve when uv builds the package from the payload); `pyproject.toml` and `uv.lock` are always included by the builder (listing them again fails with `Duplicate filename`). Docs/tests/build artifacts are excluded.
+  - Known gotcha: PyCrucible does **not** create the parent directory of `-o` (fails with `ENOENT`), and it `chmod`s the `--uv-path` binary (it must live on a writable filesystem).
 
 ### 9.2 PyCrucible build
 
-PyCrucible (driven by `uv`) melds the project's `pyproject.toml` + `uv.lock` and its
-runtime dependencies (including the compiled extensions of `biopython`, `primer3-py`,
-and `pydantic`) into a single standalone launcher binary. It builds a **native**
-binary for the platform it runs on — there is no cross-compilation, so one build
-per OS is required (handled by the CI matrix).
+PyCrucible (a small Rust launcher) embeds the project files plus the `uv` runtime
+into a single native binary — **not** a Python interpreter and not the dependencies.
+On **first run** the binary extracts the payload, the embedded `uv` rebuilds the
+exact environment from `uv.lock` (downloading wheels as needed — which is how the
+compiled extensions of `biopython`, `primer3-py`, `pydantic`, and the `PySide6`
+platform plugins get in place), and it executes the entrypoint; subsequent runs
+start instantly. It builds a **native** binary for the platform it runs on — no
+cross-compilation, so one build per OS is required (handled by the CI matrix).
 
 The `packaging` dependency group pins `pycrucible` (see `[dependency-groups]` in
 `pyproject.toml`). The build is invoked as:
 
 ```bash
 uv sync --group packaging          # install pycrucible
+mkdir -p dist                      # PyCrucible does not create parent directories
 uv run pycrucible --embed . -o dist/primut --uv-path "$(which uv)"
 ```
 
 - `--embed .` points PyCrucible at the project root (the directory containing
-  `pyproject.toml` + `uv.lock`).
-- `-o dist/primut` sets the output path.
+  `pyproject.toml` + `uv.lock`); the entrypoint/patterns come from `[tool.pycrucible]`.
+- `-o dist/primut` sets the output path (create `dist/` first!).
 - `--uv-path "$(which uv)"` reuses the `uv` from the environment instead of
   downloading one.
 
-The following are verified by the CI `build.yml` matrix on first push (they require
-running the actual standalone binaries, which is not possible in a sandbox):
+**Verified (Linux, 2026-09):** the produced ~6 MB binary was booted headlessly
+(`QT_QPA_PLATFORM=offscreen`): first run rebuilt the environment from `uv.lock` and
+the GUI entered its event loop; `--cli check-display` printed "Display is ready for
+the PriMut GUI." and exited 0, confirming runtime-argument pass-through.
 
-- [ ] Verify the output executable runs on all three platforms (CI `build.yml` matrix)
-- [ ] Verify `primer3-py`'s C extension is correctly bundled (Tm works in the standalone build)
-- [ ] Verify `biopython`'s compiled alignment backend is correctly bundled
-- [ ] Verify `pydantic`'s Rust core is correctly bundled
-- [ ] Verify `PySide6` (Qt 6) and its platform plugins are bundled in the standalone build
+Remaining to verify via the CI `build.yml` matrix (per-OS native builds):
+
+- [ ] Verify the output executable runs on Windows and macOS (CI `build.yml` matrix)
 
 ### 9.3 GitHub Actions CI/CD
 
@@ -1285,9 +1350,10 @@ Update `.github/workflows/ci.yml`:
 - [x] **Test:** `uv run pytest` with coverage
 - [x] **Wheel build:** `uv build` on Python 3.13
 - [x] **PyCrucible build (on push to main):**
-  - Windows, macOS, Linux jobs (in `build.yml`)
-  - `uv run pycrucible --embed . -o dist/…`
-  - Upload artifacts
+  - Windows, macOS, Linux jobs (in `build.yml`), per-OS output names (Windows carries `.exe`)
+  - `mkdir -p dist` (absent on a fresh checkout; PyCrucible does not create parent dirs)
+  - `uv run --frozen pycrucible --embed . -o dist/<output> --uv-path "$(which uv)"`
+  - Upload the executable as a named artifact (`if-no-files-found: error`)
 - [ ] **PyPI publish** (on release tag): existing PSR workflow
 
 `.github/workflows/ci.yml` runs, on every push/PR:
@@ -1314,10 +1380,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # PyCrucible builds a native binary (no cross-compilation); Windows
+        # executables carry the .exe extension.
         include:
-          - { os: ubuntu-latest,  artifact: primut-linux-x86_64 }
-          - { os: windows-latest, artifact: primut-windows-x86_64 }
-          - { os: macos-latest,   artifact: primut-macos-aarch64 }
+          - { os: ubuntu-latest,  output: primut-linux-x86_64 }
+          - { os: windows-latest, output: primut-windows-x86_64.exe }
+          - { os: macos-latest,   output: primut-macos-aarch64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -1326,13 +1394,23 @@ jobs:
           python-version: "3.13"
       - run: uv sync --group packaging --frozen
         shell: bash
-      # --embed . = project root (pyproject.toml + uv.lock); native per-OS build.
-      - run: uv run --frozen pycrucible --embed . -o dist/primut-${{ matrix.os }} --uv-path "$(which uv)"
+      # PyCrucible does not create missing parent directories; dist/ is not
+      # tracked, so it is absent on a fresh checkout.
+      - run: mkdir -p dist
+        shell: bash
+      # --embed . = project root (pyproject.toml + uv.lock); entrypoint/patterns
+      # come from [tool.pycrucible]; native per-OS build.
+      - run: >
+          uv run --frozen pycrucible
+          --embed .
+          -o dist/${{ matrix.output }}
+          --uv-path "$(which uv)"
         shell: bash
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: dist/primut-${{ matrix.os }}
+          name: ${{ matrix.output }}
+          path: dist/${{ matrix.output }}
+          if-no-files-found: error
 ```
 
 ### 9.4 Docker
@@ -1439,7 +1517,8 @@ Phases 1–4 are the critical path. Phases 5–6 can partially overlap (I/O laye
 | Legacy algorithm has subtle bugs | Incorrect primer design or build order | The 20-variant example (46 reactions) is a known-good test case. All legacy tests are ported and must pass. |
 | Pure-stdlib PDF writer has edge cases with long labels | PDF rendering issues | Thorough testing with long labels, special characters, non-Latin-1 text. |
 | GUI is hard to test in headless CI | Reduced test coverage | Focus test effort on core logic (Phases 1–5). GUI smoke tests with skip-if-no-display. |
-| PyCrucible + compiled extensions (`biopython`, `primer3-py`, `pydantic`) | Standalone build fails or extensions missing | PyCrucible auto-collects dependencies from `uv.lock`. Test the standalone build on all three OSes in CI. |
+| PyCrucible + compiled extensions (`biopython`, `primer3-py`, `pydantic`) | Standalone build fails or extensions missing at runtime | PyCrucible rebuilds the exact locked environment from `uv.lock` on first run (wheels — including the compiled extensions — come straight from the lock). Linux verified locally (GUI boot + `--cli` passthrough); Windows/macOS covered by the CI `build.yml` matrix. |
+| First run of the standalone executable requires network | Users on air-gapped machines see a confusing first-launch failure | Documented behaviour: the first launch downloads the locked dependencies; subsequent runs are offline. The app shows uv's output on first run so the download is visible, and a clear error is raised if it cannot complete. |
 | `biopython` alignment performance for large FASTA files | Slow mutation extraction | `biopython`'s `PairwiseAligner` uses a compiled backend; sequences are short (proteins < 1000 aa). If needed, batch-process variants in parallel. |
 | SQLite database corruption or concurrent access | Data loss | SQLModel/SQLAlchemy-managed transactions; single-writer pattern (GUI is single-user). |
 | Migration from legacy JSON databank to SQLite | Users lose existing variants | Provide a one-time import: if `primut.db` doesn't exist but `variant_databank.json` does, migrate all entries into SQLite and keep the JSON as a backup. |
@@ -1454,7 +1533,7 @@ The implementation is complete when:
 2. **Linting passes:** `uv run ruff check .` and `uv run ruff format --check .`
 3. **Type checking passes:** `uv run mypy src/primut/`
 4. **Wheel build works:** `uv build` produces a valid wheel
-5. **PyCrucible build works:** `uv run pycrucible build` produces a standalone executable that runs on all three OSes (Windows, macOS, Linux)
+5. **PyCrucible build works:** `uv run pycrucible --embed . -o dist/…` (entrypoint + patterns from `[tool.pycrucible]`, after `mkdir -p dist`) produces a standalone executable that runs on all three OSes (Windows, macOS, Linux)
 6. **CLI works:** `uv run primut` with `primer`, `protocol`, and `export` subcommands
 7. **GUI works:** `uv run primut` launches the desktop application (on a system with a display)
 8. **20-variant example:** produces 46 reactions with the correct protocol

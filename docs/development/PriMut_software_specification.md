@@ -58,7 +58,7 @@ Before primer design begins, the software performs the following checks:
 - User confirms whether the **first codon** of the CDS is correct
 
 ### 2.3 Template storage
-For convenience, template sequences can be **stored inside PriMut** and re-called or deleted at any time..
+For convenience, template sequences can be **stored inside PriMut** and re-called or deleted at any time. When a template is retrieved from **PDB** or **UniProt** (or typed in by the user), the source identifiers are captured as **provenance**: a PDB code (e.g. `4HHB`) and/or a UniProt accession (e.g. `P68871`). Both are persisted with the stored wild-type sequence (`WildtypeSequence.pdb_code` / `WildtypeSequence.uniprot_accession`) and with every saved workflow run (§5), so any recalled sequence or workflow records where its template came from.
 
 ### 2.4 Reaction mode
 - **Default:** one primer pair per mutagenesis reaction
@@ -138,10 +138,10 @@ PriMut is **not** a from-scratch bioinformatics tool. It reuses well-established
 
 The legacy build hard-coded PyInstaller data and binary collection, which is fragile and hard to keep in sync with the dependency tree. The new setup uses **PyCrucible** (driven by `uv`):
 
-- A single `pyproject.toml` is the source of truth for dependencies and build configuration.
+- A single `pyproject.toml` is the source of truth for dependencies and build configuration (including the `[tool.pycrucible]` entrypoint and embed patterns).
 - `uv` resolves the full dependency tree (including the C/Rust/Cython extensions of `biopython`, `primer3-py`, and `pydantic`) and locks it in `uv.lock`.
-- PyCrucible provides a single command to build a reproducible, standalone executable for Windows, macOS, and Linux, automatically collecting the compiled extensions and their data files. No manual `.spec` file is required.
-- The GitHub Actions CI/CD pipeline uses the `uv` build system to produce the executables on every push to `main`, uploading them as artifacts.
+- PyCrucible (one command, no manual `.spec` file) embeds the project files plus the `uv` runtime into a small native launcher. On first run the launcher rebuilds the exact locked environment — so the compiled extensions and their data files come straight from the wheels in `uv.lock` — and starts the application. Each OS builds its own native binary (no cross-compilation).
+- The GitHub Actions CI/CD pipeline produces the executables on every push to `main`, uploading them as per-platform artifacts (see §9.2).
 
 ---
 
@@ -197,6 +197,22 @@ class WildtypeSequence(_RecordBase, SQLModel, table=True):
     name: str = Field(unique=True, index=True)        # e.g. "3FCR_WT"
     dna: str
     protein: str | None = None                        # translated protein (optional)
+    pdb_code: str | None = Field(default=None, index=True)            # e.g. "4HHB"
+    uniprot_accession: str | None = Field(default=None, index=True)   # e.g. "P68871"
+
+class Workflow(_RecordBase, SQLModel, table=True):
+    """A saved, recallable run of the complete workflow (inputs + result)."""
+    name: str = Field(unique=True, index=True)        # e.g. "3FCR 20250921-140322"
+    dna: str                                          # wild-type DNA used
+    protein: str | None = None                        # translated protein (best effort)
+    pdb_code: str | None = None                       # provenance: PDB code
+    uniprot_accession: str | None = None              # provenance: UniProt accession
+    mutations: str                                    # raw target-mutations text
+    variant_prefix: str = ""                          # e.g. "3FCR-"
+    max_mutations_per_step: int = 1
+    protocol_mode: str = "standard"                   # "standard" | "colony_based"
+    protocol_json: str | None = None                  # Protocol.to_json()
+    html: str | None = None                           # rendered self-contained HTML
 
 # Engine + schema bootstrap (one-time, idempotent)
 engine = create_engine("sqlite:///primut.db", echo=False)
@@ -204,6 +220,12 @@ SQLModel.metadata.create_all(engine)
 ```
 
 Tables, columns, indexes, and uniqueness constraints are all derived from the class definitions — no hand-written DDL.
+
+**Schema migration for pre-existing databases.** SQLite's `create_all` creates missing tables but never adds columns to existing ones, so PriMut applies a lightweight forward migration on startup: for every table that has gained columns since an earlier version, `PRAGMA table_info` is compared against the model and any missing column is added with `ALTER TABLE … ADD COLUMN` (inside a transaction). Current migration set: `wildtypesequence.pdb_code` and `wildtypesequence.uniprot_accession` (the `workflow` table is simply created by `create_all`).
+
+**Database location.** The database file is `~/.primut/primut.db` by default. The path can be overridden with the **`PRIMUT_DB_PATH`** environment variable (used by the test-suite and for portable installs).
+
+**Saved workflows.** Every "Run Complete Workflow" from the GUI is persisted as a `Workflow` row (upserted by name, auto-named `<prefix> <YYYYmmdd-HHMMSS>` and uniquified). The row stores the complete input state — sequence, its PDB/UniProt provenance, target mutations, prefix, max-mutations-per-step, and protocol mode — plus the generated result as `protocol_json` (a `Protocol` JSON round-trip) and `html` (the rendered self-contained document). A saved workflow can be **recalled** at any time: its inputs are restored on the User Input page and its stored protocol is re-shown on the Protocol Results page without re-running the design.
 
 > **Two models, deliberately.** A `WildtypeSequence` (the *template* / reference frame) and a `Variant` (a *constructed mutant* built from a template) are different entities, linked by `Variant.wt_label → WildtypeSequence.name`. They are **not** merged into a single table with a `kind` discriminator: that would require NULL `mutations` on every wild-type row, NULL `protein` on most variants, and would turn the template→variant reference into a same-table self-join. The shared `_RecordBase` keeps the common fields DRY.
 
@@ -256,6 +278,7 @@ Before the window is created, PriMut runs a **pre-flight display probe** (`primu
   The diagrams are generated by a pure, GUI-free SVG module and always pair a shape, a line style, and a text label — never colour alone — so they remain legible under the colourblind-safe palettes and readable by a molecular-biology student.
 - **Clickable module selectors.** Each of the three strategy diagrams is a clickable widget: clicking a diagram opens the matching module (primer design → Primer page, build order → User Input, SLiCE → SLiCE Designer). A hover highlight and a "click a diagram to open that module" hint signal the interactivity.
 - **Task cards** for each major capability (User Input, Primer Design, Build Order, SLiCE Assembly, Variant Databank, Protocol Results), each with a plain-language explanation and a button that navigates to the matching page.
+- **Recent workflows.** A list of the most recent saved workflow runs (§5), refreshed each time the page is shown. Each entry shows the workflow name, timestamp, variant prefix, target mutations, and its PDB/UniProt provenance, with a **Recall** button that restores the run's inputs and re-displays its stored protocol (no re-run required).
 
 The SVG diagrams are rasterised with Qt's native `QSvgRenderer` (no external rasteriser required), so they work on every platform. The window uses a narrow left menu with a wide content area so the diagrams render at a comfortable size. The headless CLI subcommands (`primer`, `protocol`, `export`, `check-display`) remain available for scripted use.
 
@@ -304,11 +327,11 @@ PriMut generates several output files, all saved to a **user-defined directory**
 
 | Output | Format | Description |
 |---|---|---|
-| **Main protocol** | **HTML** (primary) | Self-contained, print-ready document organised by round. For each step: parent template, mutations introduced, resulting construct ID. Opens in any browser with no network connection; can be printed to PDF directly via the browser's native print dialog. Usable directly at the bench. |
+| **Main protocol** | **HTML** (primary) | Self-contained, print-ready document organised by round. For each step: parent template, mutations introduced, resulting construct ID. Opens in any browser with no network connection; can be printed to PDF directly via the browser's native print dialog. Usable directly at the bench. **Also rendered directly in the GUI** (Protocol Results page) as soon as a run finishes or a saved workflow is recalled. |
 | **Protocol PDF** | PDF | Produced by a **pure-standard-library PDF writer** bundled in the package (no `reportlab`, no browser required). Renders the same [`Protocol`] model as the HTML, so both outputs always agree. A4 pages, multi-page with automatic page breaks, built-in Helvetica/Courier base-14 fonts. |
 | **Protocol data** | JSON | Machine-readable protocol structure for downstream processing. |
 | **Label sheet** | PDF | Herma 10900 adhesive labels pre-filled with construct identifiers, generated from selected database entries. |
-| **Primer list** | CSV, JSON, TXT | Primer sequences, Tm, GC content, length. Also copyable directly from the GUI. |
+| **Primer list** | CSV, JSON, TXT | Primer sequences, Tm, GC content, length. Also copyable directly from the GUI. The GUI writes `primer_sets.json` (and the Primer page lists the sets) as part of every run, in addition to the CLI exports. |
 
 ### 6.1 Output strategy
 
@@ -323,6 +346,15 @@ All protocol outputs are rendered from a **single serialisable data model** ([`P
 Each format can be independently enabled or disabled (e.g. HTML-only for quick sharing, or PDF+JSON for archiving). When HTML is disabled, the first enabled non-HTML output is reported as the primary path.
 
 The HTML document is **fully self-contained**: all CSS is inlined (no external stylesheets, no JavaScript, no web fonts), making it trivially diffable, version-controllable, and printable from any browser.
+
+### 6.2 In-window protocol view
+
+After a run (or a recall), the rendered HTML protocol is shown **directly in the main window** on the Protocol Results page — no browser round-trip needed. The page offers an **HTML view / Text view** toggle:
+
+- **HTML view** renders the self-contained document with a `QWebEngineView` (Chromium) where the platform provides one, so the document looks exactly as it does in a browser. On the headless `offscreen` Qt platform (CI, servers) it transparently falls back to a `QTextBrowser`, which renders the content without CSS classes — the text content is identical, which is what the headless test-suite asserts on.
+- **Text view** shows a plain-text summary of the protocol (build order, per-step reactions, primer usage).
+
+The in-window HTML is the *same string* that is written to `mutagenesis_protocol.html` and stored on the `Workflow` row, so the on-screen document, the exported file, and the recalled protocol can never disagree. **Open HTML in browser** opens the exported file in the default browser (for printing to PDF); it targets the output directory of the most recent run.
 
 ---
 
@@ -357,8 +389,8 @@ but do not try to reuse them directly (very important !!!) — they are **not ma
 
 ### Output files (selectable in the GUI)
 - `mutagenesis_protocol.html` (primary), `mutagenesis_protocol.pdf`, `protocol_data.json`
-- `primer_list.{csv,txt,json}`, `primer_temp.csv` (editable temp), `slice_primers.csv`
-- `primut.db` (SQLite database: variant databank + wildtype sequences)
+- `primer_sets.json` (primer sets of the last run; written by both the GUI run and the CLI, and the source of the GUI's Primer page), `primer_list.{csv,txt,json}`, `primer_temp.csv` (editable temp), `slice_primers.csv`
+- `primut.db` (SQLite database: variant databank + wildtype sequences + saved workflows)
 - Herma 10900 label PDF
 
 ---
@@ -368,19 +400,26 @@ but do not try to reuse them directly (very important !!!) — they are **not ma
 The legacy build hard-coded PyInstaller data and binary collection, which is fragile and hard to keep in sync with the dependency tree (especially for the C/Rust/Cython extensions of `biopython`, `primer3-py`, and `pydantic`). The new setup replaces this with [`uv`](https://github.com/astral-sh/uv) + a single `pyproject.toml` using the **PyCrucible** framework. This gives reproducible builds, automatic dependency resolution, and a single source of truth for the environment.
 
 ### 9.1 Build the standalone executable
-PyCrucible (driven by `uv`) provides a single command to build a reproducible, standalone executable for Windows, macOS, or Linux. The compiled extensions of `biopython`, `primer3-py`, and `pydantic` are collected automatically — no manual PyInstaller `.spec` file is required:
+PyCrucible (a small Rust launcher driven by `uv`) embeds the PriMut project into a single native executable. It does **not** bundle a Python interpreter or the dependencies: on **first run** the binary extracts the embedded payload, lets the embedded `uv` rebuild the environment from `uv.lock` (downloading wheels as needed), and starts the application; subsequent runs start instantly. PyCrucible builds a *native* binary only — no cross-compilation, so each OS builds for itself.
+
+The build is configured in the `[tool.pycrucible]` section of `pyproject.toml`:
+
+- `entrypoint` — the file executed inside the rebuilt environment (`src/primut/__main__.py`, i.e. the same code path as `primut` / `python -m primut`; runtime arguments pass through, e.g. `primut.exe --cli primer …`),
+- `options.extract_to_temp` — the payload is extracted to a temporary directory (not next to the binary), so the executable also works from read-only install locations,
+- `patterns` — only the package sources and `README.md` (referenced by `readme =` in `pyproject.toml` and required to build the package) are embedded; `pyproject.toml` and `uv.lock` are always included by the builder.
+
+Build for the current platform (the `packaging` dependency group provides `pycrucible`):
 
 ```bash
-uv run pycrucible build          # build for the current platform
-uv run pycrucible build --os windows   # cross-target (where supported)
-uv run pycrucible build --os macos
-uv run pycrucible build --os linux
+uv sync --group packaging
+mkdir -p dist                       # PyCrucible does not create parent directories
+uv run pycrucible --embed . -o dist/primut-$(uname -s)
 ```
 
-The output is a self-contained executable (or app bundle) that includes the Python interpreter, all dependencies, and their native extensions. Users can run PriMut without installing Python or any dependencies.
+The output is a single self-contained executable (~6 MB: launcher + embedded `uv` + project files). Users run PriMut without installing Python or any dependencies; the first launch takes longer while `uv` fetches the locked dependencies.
 
 ### 9.2 GitHub Actions CI/CD pipeline for building the standalone executable
-The repository includes a GitHub Actions workflow that automatically builds the standalone executable for Windows, macOS, and Linux on every push to the `main` branch. The workflow uses the `uv` + PyCrucible build system to ensure that the builds are reproducible and consistent across different environments. The resulting executables are uploaded as artifacts to the GitHub Actions run, allowing users to download and use the latest version of PriMut without needing to install Python or any dependencies.
+The repository includes a GitHub Actions workflow (`.github/workflows/build.yml`) that builds the standalone executable for Windows, macOS, and Linux on every push to `main` (and on demand via `workflow_dispatch`). Each matrix entry runs `uv sync --group packaging --frozen`, creates `dist/` (absent on a fresh checkout — PyCrucible does not create missing parent directories), and runs PyCrucible with the project's own `uv` (`--uv-path "$(which uv)"`). Windows output carries the `.exe` extension; each executable is uploaded as a named artifact.
 
 ```yaml
 # .github/workflows/build.yml (abridged)
@@ -388,17 +427,34 @@ jobs:
   build:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            output: primut-linux-x86_64
+          - os: windows-latest
+            output: primut-windows-x86_64.exe
+          - os: macos-latest
+            output: primut-macos-aarch64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --no-python-downloads
-      - run: uv run pycrucible build
+        with:
+          python-version: "3.13"
+      - run: uv sync --group packaging --frozen
+        shell: bash
+      - run: mkdir -p dist
+        shell: bash
+      - run: >
+          uv run --frozen pycrucible
+          --embed .
+          -o dist/${{ matrix.output }}
+          --uv-path "$(which uv)"
+        shell: bash
       - uses: actions/upload-artifact@v4
         with:
-          name: primut-${{ matrix.os }}
-          path: dist/
+          name: ${{ matrix.output }}
+          path: dist/${{ matrix.output }}
+          if-no-files-found: error
 ```
 
 
