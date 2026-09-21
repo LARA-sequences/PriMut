@@ -863,3 +863,103 @@ class HelpPanel(QWidget):
         :param visible: whether the close button is shown.
         """
         self._close_button.setVisible(visible)
+
+
+def _webengine_available() -> bool:
+    """
+    Return whether a full HTML (Chromium) view is usable in this environment.
+
+    :class:`QWebEngineView` renders the self-contained protocol HTML with all of
+    its CSS, which is the desired in-window preview. It is unavailable (and
+    unreliable for its GPU process) on Qt's ``offscreen`` platform — used by the
+    headless test-suite — so in that case we fall back to :class:`QTextBrowser`.
+
+    :return: ``True`` when a ``QWebEngineView`` should be created.
+    """
+    try:
+        from PySide6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
+    except Exception:
+        return False
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.instance() is not None and QGuiApplication.platformName() == "offscreen":
+        return False
+    return True
+
+
+class ProtocolHtmlView(QWidget):
+    """
+    An embedded, in-window viewer for the rendered protocol HTML.
+
+    Prefers a full Chromium-based :class:`QWebEngineView` (so the document renders
+    exactly as it does in a browser, with its self-contained CSS). When WebEngine
+    is unavailable — most notably on the headless ``offscreen`` platform — it
+    falls back to a :class:`QTextBrowser`, which renders the document's content
+    (headings, tables, text) using Qt's rich-text engine. Callers are agnostic to
+    which backend is in use; both are accessed through :meth:`set_html`.
+
+    :signal html_ready: emitted once the backend has finished loading the HTML.
+    """
+
+    html_ready = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        """
+        Create the viewer and its backing HTML widget.
+
+        :param parent: the parent widget.
+        """
+        super().__init__(parent)
+        self.setAccessibleName("ProtocolHtmlView")
+        self._backend: QWidget
+        self._is_webengine: bool
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        if _webengine_available():
+            from PySide6.QtWebEngineWidgets import QWebEngineView
+
+            web_view = QWebEngineView()
+            web_view.page().setBackgroundColor(QColor("#ffffff"))
+            web_view.loadFinished.connect(self._on_load_finished)
+            self._backend = web_view
+            self._is_webengine = True
+        else:
+            text_view = QTextBrowser()
+            text_view.setOpenExternalLinks(False)
+            text_view.setStyleSheet("background: #ffffff;")
+            self._backend = text_view
+            self._is_webengine = False
+        layout.addWidget(self._backend)
+
+    def _on_load_finished(self, _ok: bool) -> None:
+        """Emit :attr:`html_ready` when the WebEngine page has loaded."""
+        self.html_ready.emit()
+
+    def set_html(self, html: str) -> None:
+        """
+        Display the given HTML document.
+
+        :param html: the (self-contained) HTML document to render.
+        """
+        if self._is_webengine:
+            self._backend.setHtml(html)  # type: ignore[attr-defined]
+        else:
+            self._backend.setHtml(html)  # type: ignore[attr-defined]
+            self.html_ready.emit()
+
+    @property
+    def backend(self) -> str:
+        """Return the active backend name: ``"webengine"`` or ``"textbrowser"``."""
+        return "webengine" if self._is_webengine else "textbrowser"
+
+    def to_text(self) -> str:
+        """
+        Return the plain text currently displayed (useful for tests).
+
+        :return: the backend's plain-text representation.
+        """
+        if self._is_webengine:
+            return ""
+        return self._backend.toPlainText()  # type: ignore[attr-defined]

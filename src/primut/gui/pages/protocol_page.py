@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QWidget
 
-from primut.gui.widgets import PlaceholderTextEdit, ScrollableFrame
+from primut.gui.widgets import PlaceholderTextEdit, ProtocolHtmlView, ScrollableFrame
 
 if TYPE_CHECKING:
     from primut.gui.app import MutagenesisApp
@@ -17,7 +17,15 @@ if TYPE_CHECKING:
 
 
 class ProtocolPage(ScrollableFrame):
-    """Display the step-by-step protocol from the last run."""
+    """
+    Display the step-by-step protocol from the last run.
+
+    Shows the protocol in two complementary views: a plain-text summary and the
+    fully-rendered, self-contained HTML document (the primary multi-purpose
+    output). The HTML view is the one populated after a workflow run so the user
+    sees the exact deliverable in the window, and it is what a recalled workflow
+    re-displays.
+    """
 
     def __init__(self, parent: QWidget, app: MutagenesisApp) -> None:
         """
@@ -30,6 +38,7 @@ class ProtocolPage(ScrollableFrame):
         del parent
         self._app = app
         self._protocol: Protocol | None = None
+        self._html: str = ""
         layout = self.layout()
         palette = app.active_palette
 
@@ -45,7 +54,7 @@ class ProtocolPage(ScrollableFrame):
         load.clicked.connect(self._load_json)
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(self._refresh)
-        open_html = QPushButton("Open HTML")
+        open_html = QPushButton("Open HTML in browser")
         open_html.clicked.connect(self._open_html)
         ctrl.addWidget(load)
         ctrl.addWidget(refresh)
@@ -53,23 +62,81 @@ class ProtocolPage(ScrollableFrame):
         ctrl.addStretch(1)
         layout.addWidget(controls)
 
-        placeholder = "Run the workflow on the User Input page to generate a protocol."
-        self._display = PlaceholderTextEdit(placeholder=placeholder)
-        layout.addWidget(self._display)
+        # View switcher: HTML (primary, the rendered deliverable) or text.
+        switcher = QWidget()
+        switch_layout = QHBoxLayout(switcher)
+        switch_layout.setContentsMargins(0, 4, 0, 0)
+        switch_layout.setSpacing(4)
+        self._html_button = QPushButton("HTML view")
+        self._html_button.setCheckable(True)
+        self._html_button.setChecked(True)
+        self._html_button.clicked.connect(lambda _checked: self._switch_view(html=True))
+        self._text_button = QPushButton("Text view")
+        self._text_button.setCheckable(True)
+        self._text_button.clicked.connect(lambda _checked: self._switch_view(html=False))
+        switch_layout.addWidget(self._html_button)
+        switch_layout.addWidget(self._text_button)
+        switch_layout.addStretch(1)
+        layout.addWidget(switcher)
 
+        # Content: a stack so the HTML view and the text view share the space.
+        self._content = QStackedWidget()
+        self._display = PlaceholderTextEdit(
+            placeholder="Run the workflow on the User Input page to generate a protocol."
+        )
+        self._html_view = ProtocolHtmlView()
+        self._content.addWidget(self._display)  # index 0 = text
+        self._content.addWidget(self._html_view)  # index 1 = html
+        layout.addWidget(self._content, 1)
+
+        self._display.hide()
         self._refresh()
+
+    def show_protocol_html(self, html: str, protocol: Protocol | None = None) -> None:
+        """
+        Display a rendered protocol HTML document in the window.
+
+        Switches to the HTML view and loads the document. Called after a workflow
+        run and when a saved workflow is recalled.
+
+        :param html: the self-contained protocol HTML.
+        :param protocol: the underlying protocol (kept for the text view), optional.
+        """
+        self._html = html
+        if protocol is not None:
+            self._protocol = protocol
+        self._switch_view(html=True)
+        self._html_view.set_html(html)
+        if self._protocol is not None:
+            self._render()
+
+    def _switch_view(self, html: bool) -> None:
+        """
+        Switch between the HTML view and the text view.
+
+        :param html: show the HTML view when ``True``, otherwise the text view.
+        """
+        self._html_button.setChecked(html)
+        self._text_button.setChecked(not html)
+        self._content.setCurrentIndex(1 if html else 0)
+        # A newly shown widget must re-lay-out; give it a geometry pass.
+        widget = self._html_view if html else self._display
+        widget.show()
+        widget.updateGeometry()
 
     def _load_json(self) -> None:
         """Load a protocol from a JSON file."""
         import json
 
+        from primut.protocol_html import render_html
         from primut.protocol_model import from_dict
 
         path, _ = QFileDialog.getOpenFileName(self, "Load Protocol", "", "JSON (*.json)")
         if path:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             self._protocol = from_dict(data)
-            self._render()
+            self._html = render_html(self._protocol)
+            self.show_protocol_html(self._html, self._protocol)
 
     def _open_html(self) -> None:
         """Open the last exported HTML protocol in the default browser."""

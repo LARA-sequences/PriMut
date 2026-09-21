@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -23,6 +24,7 @@ from primut.gui.widgets import PlaceholderTextEdit, ScrollableFrame, SequenceVie
 
 if TYPE_CHECKING:
     from primut.gui.app import MutagenesisApp
+    from primut.gui.pages.protocol_page import ProtocolPage
 
 
 class InputPage(ScrollableFrame):
@@ -153,6 +155,35 @@ class InputPage(ScrollableFrame):
         self._skip_databank_check = QCheckBox("Skip variant databank (build from WT)")
         grid.addWidget(self._skip_databank_check, 4, 0, 1, 2)
         layout.addWidget(params)
+
+        # Saved workflows: recall a previously-run workflow (inputs + protocol).
+        saved = QWidget()
+        saved_layout = QHBoxLayout(saved)
+        saved_layout.setContentsMargins(0, 8, 0, 0)
+        saved_layout.setSpacing(6)
+        saved_label = QLabel("Saved workflows")
+        saved_label.setStyleSheet(f"color: {palette.fg};")
+        saved_layout.addWidget(saved_label)
+        self._workflows_combo = QComboBox()
+        self._workflows_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        saved_layout.addWidget(self._workflows_combo, 1)
+        recall_btn = QPushButton("Recall")
+        recall_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        recall_btn.setToolTip("Restore this workflow's inputs and show its saved protocol")
+        recall_btn.clicked.connect(self._recall_workflow)
+        saved_layout.addWidget(recall_btn)
+        delete_btn = QPushButton("Delete")
+        delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete_btn.setToolTip("Delete the selected saved workflow")
+        delete_btn.clicked.connect(self._delete_workflow)
+        saved_layout.addWidget(delete_btn)
+        refresh_wf_btn = QPushButton("Refresh")
+        refresh_wf_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        refresh_wf_btn.setToolTip("Reload the list of saved workflows")
+        refresh_wf_btn.clicked.connect(self._refresh_workflows)
+        saved_layout.addWidget(refresh_wf_btn)
+        layout.addWidget(saved)
+        self._refresh_workflows()
 
         # Actions
         actions = QWidget()
@@ -311,7 +342,7 @@ class InputPage(ScrollableFrame):
         """Run the complete primer + protocol workflow (delegates to core)."""
         # Sanitise the raw box content (strips a FASTA header, whitespace, and
         # upper-cases) so a pasted plain DNA sequence cannot crash the workflow.
-        from primut.core.sequence import sanitize_sequence
+        from primut.core.sequence import sanitize_sequence, translate_dna_to_protein
 
         dna = sanitize_sequence(self._dna_box.get_content(), alphabet="ACGT")
         if not dna:
@@ -319,34 +350,210 @@ class InputPage(ScrollableFrame):
             return
         self._status_label.setText("Running workflow…")
         self.update()
+        # Capture the inputs (for the persisted workflow) on the GUI thread.
+        mutations_raw = self._mutations_box.get_content().strip()
+        prefix = self._prefix_edit.text().strip()
+        pdb_code = self._pdb_edit.text().strip() or None
+        uniprot_accession = self._uniprot_edit.text().strip() or None
+        max_muts = self._max_muts_spin.value()
+        mode = self._mode_combo.currentText()
+        out_dir = self._output_edit.text().strip() or "."
+        skip_databank = self._skip_databank_check.isChecked()
+        # Derive the protein for provenance (best effort; the workflow needs DNA).
+        protein = self._dna_box.get_content().strip()
+        if sanitize_sequence(protein, alphabet="ACGT"):
+            table = int(self._app.config_manager.get_config().translation_table)
+            try:
+                translated = translate_dna_to_protein(protein, table=table)
+            except ValueError:
+                translated = ""
+            if translated:
+                protein = translated
 
-        def _work() -> Any:
+        def _work() -> dict[str, Any]:
             from primut.core.build_order import BuildOrderPlanner
             from primut.core.primer_design import PrimerGenerator
             from primut.protocol import export_protocol
+            from primut.protocol_html import render_html
 
             generator = PrimerGenerator()
-            lines = [line.strip() for line in self._mutations_box.get_content().splitlines() if line.strip()]
+            lines = [line.strip() for line in mutations_raw.splitlines() if line.strip()]
             variant_input = [[m.strip() for m in line.split(",") if m.strip()] for line in lines]
             all_mutations = [mut for v in variant_input for mut in v]
             primer_sets = generator.generate_primers(dna, all_mutations)
             planner = BuildOrderPlanner(
                 variant_input=variant_input,
-                max_mutations_per_step=self._max_muts_spin.value(),
-                variant_prefix=self._prefix_edit.text().strip(),
+                max_mutations_per_step=max_muts,
+                variant_prefix=prefix,
                 primer_sets=[ps.__dict__ for ps in primer_sets],
-                skip_databank=self._skip_databank_check.isChecked(),
-                mode=self._mode_combo.currentText(),
+                skip_databank=skip_databank,
+                mode=mode,
             )
             protocol = planner.plan()
-            out_dir = self._output_edit.text().strip() or "."
-            return export_protocol(protocol, out_dir, html=True, pdf=True, json=True)
+            result = export_protocol(protocol, out_dir, html=True, pdf=True, json=True)
+            return {
+                "protocol": protocol,
+                "html": render_html(protocol),
+                "export": result,
+                "dna": dna,
+                "protein": protein,
+            }
 
         self._app._run_in_background(
             _work,
-            lambda _r: self._status_label.setText("Workflow complete. See the output directory."),
+            lambda r: self._on_workflow_done(
+                r, prefix, dna, protein, pdb_code, uniprot_accession, mutations_raw, max_muts, mode
+            ),
             lambda exc: self._status_label.setText(f"Error: {exc}"),
         )
+
+    def _protocol_page(self) -> ProtocolPage | None:
+        """
+        Return the Protocol Results page, or ``None`` if it is not available.
+
+        :return: the :class:`ProtocolPage` widget, or ``None``.
+        """
+        from primut.gui.pages.protocol_page import ProtocolPage
+
+        page = self._app._page("ProtocolPage")
+        return page if isinstance(page, ProtocolPage) else None
+
+    def _on_workflow_done(
+        self,
+        result: dict[str, Any],
+        prefix: str,
+        dna: str,
+        protein: str,
+        pdb_code: str | None,
+        uniprot_accession: str | None,
+        mutations_raw: str,
+        max_muts: int,
+        mode: str,
+    ) -> None:
+        """
+        Persist a completed workflow and show its HTML protocol in the window.
+
+        :param result: the dict returned by the background worker.
+        :param prefix: the variant prefix used.
+        :param dna: the wild-type DNA used.
+        :param protein: the wild-type protein (best-effort).
+        :param pdb_code: the PDB identifier, or ``None``.
+        :param uniprot_accession: the UniProt accession, or ``None``.
+        :param mutations_raw: the raw target-mutations text.
+        :param max_muts: the max mutations per step.
+        :param mode: the protocol mode.
+        """
+        from primut.io import workflow_io
+        from primut.protocol import HTML_FILENAME
+
+        protocol = result["protocol"]
+        html = result["html"]
+        out_dir = self._output_edit.text().strip() or "."
+
+        # Persist the workflow so it can be recalled later.
+        base_name = prefix.replace("-", " ").strip() or "workflow"
+        from datetime import datetime
+
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        name = workflow_io.unique_workflow_name(self._app.engine, f"{base_name} {stamp}")
+        try:
+            workflow_io.save_workflow(
+                self._app.engine,
+                name=name,
+                dna=dna,
+                protein=protein,
+                pdb_code=pdb_code,
+                uniprot_accession=uniprot_accession,
+                mutations=mutations_raw,
+                variant_prefix=prefix,
+                max_mutations_per_step=max_muts,
+                protocol_mode=mode,
+                protocol=protocol,
+                html=html,
+            )
+        except Exception as exc:
+            self._status_label.setText(f"Workflow complete, but saving to the database failed: {exc}")
+
+        # Show the rendered HTML protocol in the main window.
+        protocol_page = self._protocol_page()
+        if protocol_page is not None:
+            protocol_page.show_protocol_html(html, protocol)
+            self._app.show_frame("ProtocolPage")
+        self._refresh_workflows()
+        self._status_label.setText(
+            f"Workflow complete — saved as {name!r}. Protocol shown below; files in {out_dir} (e.g. {HTML_FILENAME})."
+        )
+
+    def _refresh_workflows(self) -> None:
+        """Reload the saved-workflows combo box from the database."""
+        from primut.io import workflow_io
+
+        current = self._workflows_combo.currentText()
+        self._workflows_combo.blockSignals(True)
+        self._workflows_combo.clear()
+        try:
+            workflows = workflow_io.list_workflows(self._app.engine)
+        except Exception as exc:
+            self._workflows_combo.blockSignals(False)
+            self._status_label.setText(f"Could not load saved workflows: {exc}")
+            return
+        self._workflows_combo.addItems([wf.name for wf in workflows])
+        # Restore the previous selection if it still exists.
+        if current in [wf.name for wf in workflows]:
+            self._workflows_combo.setCurrentText(current)
+        self._workflows_combo.blockSignals(False)
+
+    def _recall_workflow(self) -> None:
+        """Restore the selected saved workflow's inputs and show its protocol."""
+        from primut.io import workflow_io
+
+        name = self._workflows_combo.currentText()
+        if not name:
+            self._status_label.setText("No saved workflow selected.")
+            return
+        workflow = workflow_io.load_workflow(self._app.engine, name)
+        if workflow is None:
+            self._status_label.setText(f"Saved workflow {name!r} not found.")
+            return
+        payload = workflow_io.workflow_payload(workflow)
+        if payload["dna"]:
+            self._dna_box.set_content(payload["dna"])
+        if payload["mutations"]:
+            self._mutations_box.set_content(payload["mutations"])
+        self._prefix_edit.setText(payload["variant_prefix"])
+        self._max_muts_spin.setValue(payload["max_mutations_per_step"])
+        mode_idx = self._mode_combo.findText(payload["protocol_mode"])
+        if mode_idx >= 0:
+            self._mode_combo.setCurrentIndex(mode_idx)
+        if payload["pdb_code"]:
+            self._pdb_edit.setText(payload["pdb_code"])
+        if payload["uniprot_accession"]:
+            self._uniprot_edit.setText(payload["uniprot_accession"])
+        # Show the saved protocol's HTML in the window.
+        if payload["html"]:
+            protocol_page = self._protocol_page()
+            if protocol_page is not None:
+                protocol_page.show_protocol_html(payload["html"], payload["protocol"])
+                self._app.show_frame("ProtocolPage")
+            self._status_label.setText(f"Recalled workflow {name!r}; its protocol is shown.")
+        else:
+            self._status_label.setText(
+                f"Recalled workflow {name!r} inputs (no saved protocol — re-run to generate one)."
+            )
+
+    def _delete_workflow(self) -> None:
+        """Delete the selected saved workflow."""
+        from primut.io import workflow_io
+
+        name = self._workflows_combo.currentText()
+        if not name:
+            self._status_label.setText("No saved workflow selected.")
+            return
+        if workflow_io.delete_workflow(self._app.engine, name):
+            self._status_label.setText(f"Deleted workflow {name!r}.")
+        else:
+            self._status_label.setText(f"Could not find workflow {name!r} to delete.")
+        self._refresh_workflows()
 
     def _undo_last(self) -> None:
         """Undo the last change (databank/WT undo)."""

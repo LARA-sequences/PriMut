@@ -1,13 +1,17 @@
 """
-SQLModel ORM layer for the PriMut persistent variant databank and WT sequences.
+SQLModel ORM layer for PriMut's persistent databank, WT sequences, and workflows.
 
 All persistence goes through SQLModel over SQLite (the stdlib ``sqlite3``
-driver). Two table models, :class:`Variant` and :class:`WildtypeSequence`, share
-the common :class:`_RecordBase` base (id, created_at, modified_at).
+driver). Three table models — :class:`Variant`, :class:`WildtypeSequence`, and
+:class:`Workflow` — share the common :class:`_RecordBase` base (id, created_at,
+modified_at). :class:`WildtypeSequence` and :class:`Workflow` both record the
+PDB and UniProt identifiers of the source sequence so the provenance of a
+sequence is preserved.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -16,9 +20,24 @@ from pathlib import Path
 from sqlalchemy.engine import Engine
 from sqlmodel import Field, Session, SQLModel, create_engine
 
+#: Environment variable that overrides the default database path.
+DB_PATH_ENV_VAR = "PRIMUT_DB_PATH"
+
 
 def _default_db_path() -> Path:
-    """Return the default database path (``~/.primut/primut.db``)."""
+    """
+    Return the default database path.
+
+    Defaults to ``~/.primut/primut.db`` unless the :data:`DB_PATH_ENV_VAR`
+    environment variable (``PRIMUT_DB_PATH``) is set, in which case that path is
+    used. The override lets tests (and deployments) point the app at a writable
+    location without code changes.
+
+    :return: the resolved default database path.
+    """
+    override = os.environ.get(DB_PATH_ENV_VAR)
+    if override:
+        return Path(override)
     return Path.home() / ".primut" / "primut.db"
 
 
@@ -45,6 +64,62 @@ class WildtypeSequence(_RecordBase, table=True):
     name: str = Field(index=True, unique=True)
     dna: str | None = Field(default=None)
     protein: str | None = Field(default=None)
+    pdb_code: str | None = Field(default=None, index=True)
+    uniprot_accession: str | None = Field(default=None, index=True)
+
+
+class Workflow(_RecordBase, table=True):
+    """
+    A saved, persistent mutagenesis workflow.
+
+    Stores the full input (sequence, its PDB/UniProt identifiers, mutations and
+    parameters) together with the generated :class:`~primut.protocol_model.Protocol`
+    (as JSON) and the rendered HTML, so a workflow can be recalled and its
+    protocol re-displayed without re-running.
+    """
+
+    name: str = Field(index=True, unique=True)
+    dna: str | None = Field(default=None)
+    protein: str | None = Field(default=None)
+    pdb_code: str | None = Field(default=None, index=True)
+    uniprot_accession: str | None = Field(default=None, index=True)
+    mutations: str | None = Field(default=None)
+    variant_prefix: str = Field(default="")
+    max_mutations_per_step: int = Field(default=1)
+    protocol_mode: str = Field(default="standard")
+    protocol_json: str | None = Field(default=None)
+    html: str | None = Field(default=None)
+
+
+#: (table, (column, sqlite type)) pairs added to pre-existing databases.
+_MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "WildtypeSequence": (
+        ("pdb_code", "VARCHAR"),
+        ("uniprot_accession", "VARCHAR"),
+    ),
+}
+
+
+def _ensure_columns(engine: Engine) -> None:
+    """
+    Add any missing columns to pre-existing tables (lightweight SQLite migration).
+
+    :meth:`sqlmodel.SQLModel.metadata.create_all` creates missing *tables* but never
+    adds columns to tables that already exist. Existing databases therefore need
+    the new provenance columns added explicitly, so we ``ALTER TABLE`` any that
+    are absent.
+
+    :param engine: the engine whose schema to check.
+    """
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        for table, columns in _MIGRATIONS.items():
+            rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+            existing = {row[1] for row in rows}
+            for column, column_type in columns:
+                if column not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}"))
 
 
 def get_engine(db_path: Path | str | None = None) -> Engine:
@@ -58,6 +133,7 @@ def get_engine(db_path: Path | str | None = None) -> Engine:
     path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(f"sqlite:///{path}")
     SQLModel.metadata.create_all(engine)
+    _ensure_columns(engine)
     return engine
 
 

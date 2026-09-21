@@ -598,3 +598,185 @@ def test_help_link_color_contrast(app_instance, qapp) -> None:
         ratio = (light + 0.05) / (dark + 0.05)
         assert ratio >= 4.5, f"link contrast {ratio:.1f}:1 on {scheme.name}"
     app_instance.close()
+
+
+# ---------------------------------------------------------------------------
+# In-window protocol HTML + workflow persistence (save / recall)
+# ---------------------------------------------------------------------------
+
+
+def _wait_until(qapp: QApplication, predicate, timeout_s: float = 30.0) -> bool:
+    """
+    Pump the event loop until ``predicate()`` is true or the timeout elapses.
+
+    :param qapp: the ``QApplication``.
+    :param predicate: the condition to poll.
+    :param timeout_s: the maximum time to wait, in seconds.
+    :return: whether the predicate became true.
+    """
+    import time
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.02)
+    qapp.processEvents()
+    return predicate()
+
+
+def test_protocol_html_view_renders(qapp) -> None:
+    """ProtocolHtmlView renders a protocol document in the window."""
+    from primut.gui.widgets import ProtocolHtmlView
+    from primut.protocol_html import render_html
+    from primut.protocol_model import Protocol, ProtocolRound, ProtocolStep, Variant
+
+    view = ProtocolHtmlView()
+    assert view.backend in ("webengine", "textbrowser")
+    protocol = Protocol(
+        title="In-Window Protocol",
+        final_variants=[Variant("A-01", ["N1G"])],
+        rounds=[ProtocolRound(1, [ProtocolStep("A-01", "WT", ["N1G"])])],
+        all_variants=[Variant("A-01", ["N1G"])],
+        mode="standard",
+    )
+    view.set_html(render_html(protocol))
+    qapp.processEvents()
+    if view.backend == "textbrowser":
+        text = view.to_text()
+        assert "In-Window Protocol" in text
+        assert "A-01" in text
+
+
+def test_protocol_page_shows_html(app_instance, qapp) -> None:
+    """ProtocolPage.show_protocol_html displays the document and switches views."""
+    from primut.gui.pages.protocol_page import ProtocolPage
+
+    page = app_instance._page("ProtocolPage")
+    assert isinstance(page, ProtocolPage)
+    html = "<html><body><h1>My Protocol</h1><p>some content</p></body></html>"
+    page.show_protocol_html(html, None)
+    qapp.processEvents()
+    assert page._content.currentIndex() == 1  # the HTML view is active
+    assert page._html == html
+    if page._html_view.backend == "textbrowser":
+        assert "My Protocol" in page._html_view.to_text()
+    # Switching to the text view and back works.
+    page._switch_view(html=False)
+    qapp.processEvents()
+    assert page._content.currentIndex() == 0
+
+
+def test_workflow_run_saves_and_shows_html(app_instance, qapp, template_dna, tmp_path) -> None:
+    """Running the workflow saves it to the DB and shows its HTML in the window."""
+    from primut.gui.pages.input_page import InputPage
+    from primut.io import workflow_io
+
+    input_page = app_instance._page("InputPage")
+    assert isinstance(input_page, InputPage)
+    input_page._dna_box.set_content(template_dna)
+    input_page._mutations_box.set_content("K2N,L3A")
+    input_page._prefix_edit.setText("3FCR-")
+    input_page._pdb_edit.setText("4HHB")
+    input_page._uniprot_edit.setText("P68871")
+    input_page._output_edit.setText(str(tmp_path / "out"))  # keep exports out of the repo
+    input_page._run_workflow()
+    done = _wait_until(
+        qapp,
+        lambda: (
+            ("Workflow complete" in input_page._status_label.text()) or ("Error:" in input_page._status_label.text())
+        ),
+    )
+    assert done, f"workflow did not finish; status={input_page._status_label.text()!r}"
+    assert "Error:" not in input_page._status_label.text(), input_page._status_label.text()
+
+    # The workflow was persisted with its provenance and result.
+    workflows = workflow_io.list_workflows(app_instance.engine)
+    assert len(workflows) == 1
+    wf = workflows[0]
+    assert wf.pdb_code == "4HHB"
+    assert wf.uniprot_accession == "P68871"
+    assert wf.dna == template_dna
+    assert wf.variant_prefix == "3FCR-"
+    assert wf.protocol_json is not None
+    assert wf.html is not None
+
+    # The rendered HTML was shown in the main window (Protocol page).
+    protocol_page = app_instance._page("ProtocolPage")
+    assert app_instance._current_page_name() == "ProtocolPage"
+    assert protocol_page._html
+    if protocol_page._html_view.backend == "textbrowser":
+        assert "3FCR-01" in protocol_page._html_view.to_text()
+
+
+def test_workflow_recall_restores_inputs(app_instance, qapp) -> None:
+    """Recalling a saved workflow restores its inputs and shows its protocol."""
+    from primut.io import workflow_io
+    from primut.protocol_html import render_html
+    from primut.protocol_model import Protocol, ProtocolRound, ProtocolStep, Variant
+
+    protocol = Protocol(
+        title="Recalled Protocol",
+        variant_prefix="9XYZ-",
+        final_variants=[Variant("9XYZ-01", ["K2N"])],
+        rounds=[ProtocolRound(1, [ProtocolStep("9XYZ-01", "WT", ["K2N"])])],
+        all_variants=[Variant("9XYZ-01", ["K2N"])],
+        mode="colony_based",
+    )
+    html = render_html(protocol)
+    workflow_io.save_workflow(
+        app_instance.engine,
+        name="recallme",
+        dna="ATGAAATAG",
+        protein="MK*",
+        pdb_code="1A2B",
+        uniprot_accession="P99999",
+        mutations="K2N",
+        variant_prefix="9XYZ-",
+        max_mutations_per_step=1,
+        protocol_mode="colony_based",
+        protocol=protocol,
+        html=html,
+    )
+
+    input_page = app_instance._page("InputPage")
+    input_page._refresh_workflows()
+    qapp.processEvents()
+    idx = input_page._workflows_combo.findText("recallme")
+    assert idx >= 0, "saved workflow not listed in the combo"
+    input_page._workflows_combo.setCurrentIndex(idx)
+    input_page._recall_workflow()
+    qapp.processEvents()
+
+    # Inputs restored.
+    assert input_page._dna_box.get_content() == "ATGAAATAG"
+    assert input_page._mutations_box.get_content() == "K2N"
+    assert input_page._prefix_edit.text() == "9XYZ-"
+    assert input_page._pdb_edit.text() == "1A2B"
+    assert input_page._uniprot_edit.text() == "P99999"
+    assert input_page._mode_combo.currentText() == "colony_based"
+    # Saved HTML shown in the window.
+    protocol_page = app_instance._page("ProtocolPage")
+    assert protocol_page._html == html
+    assert app_instance._current_page_name() == "ProtocolPage"
+
+
+def test_workflow_delete(app_instance, qapp) -> None:
+    """Deleting a saved workflow removes it from the database and the list."""
+    from primut.io import workflow_io
+
+    input_page = app_instance._page("InputPage")
+    input_page._refresh_workflows()
+    qapp.processEvents()
+    count_before = len(workflow_io.list_workflows(app_instance.engine))
+    workflow_io.save_workflow(app_instance.engine, name="todelete", dna="ATG")
+    input_page._refresh_workflows()
+    qapp.processEvents()
+    idx = input_page._workflows_combo.findText("todelete")
+    assert idx >= 0
+    input_page._workflows_combo.setCurrentIndex(idx)
+    input_page._delete_workflow()
+    qapp.processEvents()
+    assert workflow_io.load_workflow(app_instance.engine, "todelete") is None
+    assert len(workflow_io.list_workflows(app_instance.engine)) == count_before

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,12 @@ from primut.io.db import get_engine
 def pytest_configure() -> None:
     """Force Qt onto the offscreen platform so GUI tests run headless."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # Point the app's default database at a writable location for the whole
+    # session. In sandboxed/CI environments the user's home directory (the
+    # default ``~/.primut/primut.db``) may be read-only, which would make the
+    # app's schema creation fail at construction time.
+    if not os.environ.get("PRIMUT_DB_PATH"):
+        os.environ["PRIMUT_DB_PATH"] = str(Path(tempfile.mkdtemp(prefix="primut_test_")) / "primut.db")
 
 
 def _make_template(flank: str = "AGCTAGCTAGCTAGCTAGCTAGCTAGCTAG") -> str:
