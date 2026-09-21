@@ -13,16 +13,19 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame,
+    QHBoxLayout,
     QLabel,
     QMenu,
     QPlainTextEdit,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -630,3 +633,117 @@ class SequenceView(QWidget):
         :param new: the new one-letter code.
         """
         self.mutation_selected.emit(f"{original}{position}{new}")
+
+
+class _HelpTextBrowser(QTextBrowser):
+    """A ``QTextBrowser`` that reports :class:`QUrl` clicks instead of navigating."""
+
+    #: Emitted with the clicked URL.
+    link_clicked = Signal(QUrl)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        """
+        Create the browser.
+
+        :param parent: the parent widget.
+        """
+        super().__init__(parent)
+        self.setOpenExternalLinks(False)
+
+    def anchorClicked(self, url: QUrl) -> None:  # type: ignore[override]
+        """
+        Intercept an anchor click and emit :attr:`link_clicked`.
+
+        :param url: the clicked URL.
+        """
+        self.link_clicked.emit(url)
+
+
+class HelpPanel(QWidget):
+    """
+    A resizable help side panel.
+
+    Shows HTML help text for the current page in a :class:`QTextBrowser`, with a
+    header (title + close button). Cross-module links (``primut://PageName``)
+    are intercepted and emitted via :attr:`navigate_requested` so the host window
+    can switch pages. The panel itself is made resizable by its host placing it
+    in a :class:`QSplitter`.
+    """
+
+    #: Emitted with a page class name when a ``primut://`` link is clicked.
+    navigate_requested = Signal(str)
+
+    #: Emitted when the user closes the panel.
+    close_requested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        """
+        Create an empty help panel.
+
+        :param parent: the parent widget.
+        """
+        super().__init__(parent)
+        self.setAccessibleName("HelpPanel")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # Header row: title on the left, close button on the right.
+        header = QWidget()
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(12, 8, 8, 8)
+        header_layout.setSpacing(8)
+        self._title_label = QLabel("Help")
+        self._title_label.setStyleSheet("font-weight: bold;")
+        header_layout.addWidget(self._title_label)
+        header_layout.addStretch(1)
+        self._close_button = QPushButton("\u00d7")
+        self._close_button.setFixedWidth(28)
+        self._close_button.setFixedHeight(24)
+        self._close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._close_button.setToolTip("Close the help panel")
+        self._close_button.clicked.connect(self.close_requested.emit)
+        header_layout.addWidget(self._close_button)
+        layout.addWidget(header)
+
+        # The HTML content.
+        self._browser = _HelpTextBrowser()
+        self._browser.setOpenLinks(True)
+        self._browser.link_clicked.connect(self._on_link)
+        layout.addWidget(self._browser, 1)
+
+    def _on_link(self, url: QUrl) -> None:
+        """
+        Handle a link click: emit ``navigate_requested`` for internal links.
+
+        :param url: the clicked URL.
+        """
+        from primut.gui.help_content import LINK_SCHEME
+
+        if url.scheme() == LINK_SCHEME:
+            # Strip the scheme from the full URL string so the page name keeps
+            # its original casing (QUrl.host() lower-cases the authority).
+            page = url.toString().removeprefix(f"{LINK_SCHEME}://").strip("/")
+            if page:
+                self.navigate_requested.emit(page)
+
+    def set_help(self, page_name: str, html: str, title: str = "Help") -> None:
+        """
+        Set the panel's content and title.
+
+        :param page_name: the page the help is for (for the title).
+        :param html: the HTML help content.
+        :param title: the header title to show.
+        """
+        del page_name
+        self._title_label.setText(title)
+        self._browser.setHtml(html)
+        self._browser.home()
+
+    def show_close_button(self, visible: bool) -> None:
+        """
+        Show or hide the close button.
+
+        :param visible: whether the close button is shown.
+        """
+        self._close_button.setVisible(visible)

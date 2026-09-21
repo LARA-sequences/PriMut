@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
+    QSplitter,
     QStackedWidget,
     QStatusBar,
     QVBoxLayout,
@@ -28,12 +29,14 @@ from PySide6.QtWidgets import (
 from sqlalchemy.engine import Engine
 
 from primut.core.config import ConfigManager
+from primut.gui.help_content import help_for_page
 from primut.gui.theme import (
     ColorScheme,
     apply_palette,
     get_palette,
     scheme_display_name,
 )
+from primut.gui.widgets import HelpPanel
 from primut.io import databank_io
 from primut.io.db import get_engine
 
@@ -142,7 +145,34 @@ class MutagenesisApp(QMainWindow):
             self._stack.addWidget(self._instantiate_page(page_name))
 
         body_layout.addWidget(self._sidebar, 0)
-        body_layout.addWidget(self._stack, 1)
+
+        # Right side: a top header (with the "?" button in the top-right corner,
+        # visible on every page) above a resizable [page stack | help panel]
+        # splitter. The splitter lets the user drag the handle to resize the
+        # help panel; collapsing it to zero width hides the panel.
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+
+        self._header_bar, self._help_button = self._build_header()
+        right_layout.addWidget(self._header_bar)
+
+        self._help_panel = HelpPanel()
+        self._help_panel.navigate_requested.connect(self._on_help_navigate)
+        self._help_panel.close_requested.connect(self._collapse_help)
+        self._help_expanded = False  # start collapsed; the "?" button opens it
+        self._help_panel.setVisible(False)
+
+        self._content_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._content_splitter.setChildrenCollapsible(False)
+        self._content_splitter.setHandleWidth(round(4 * self._ui_scale))
+        self._content_splitter.addWidget(self._stack)
+        self._content_splitter.addWidget(self._help_panel)
+        self._content_splitter.setSizes([round(1000 * self._ui_scale), 0])
+        right_layout.addWidget(self._content_splitter, 1)
+
+        body_layout.addWidget(right, 1)
         root.addWidget(body, 1)
 
         # Status bar
@@ -151,6 +181,98 @@ class MutagenesisApp(QMainWindow):
             f"QStatusBar {{ background: {self.active_palette.bg_secondary}; color: {self.active_palette.fg}; }}"
         )
         self.setStatusBar(self._status_bar)
+
+    def _build_header(self) -> tuple[QWidget, QPushButton]:
+        """
+        Build the top header bar with a page title and a "?" help button.
+
+        The help button sits in the top-right corner and is visible on every
+        page (the header is shared across the whole page stack).
+
+        :return: the ``(header_bar, help_button)`` pair.
+        """
+        bar = QFrame()
+        bar_layout = QHBoxLayout(bar)
+        bar_layout.setContentsMargins(
+            round(16 * self._ui_scale), round(8 * self._ui_scale), round(8 * self._ui_scale), round(8 * self._ui_scale)
+        )
+        bar_layout.setSpacing(round(8 * self._ui_scale))
+
+        self._page_title_label = QLabel("PriMut")
+        self._page_title_label.setStyleSheet(
+            f"color: {self.active_palette.fg}; font-size: {round(self._base_font * 1.2)}px; font-weight: bold;"
+        )
+        bar_layout.addWidget(self._page_title_label)
+        bar_layout.addStretch(1)
+
+        help_button = QPushButton("?")
+        help_button.setFixedSize(round(30 * self._ui_scale), round(26 * self._ui_scale))
+        help_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        help_button.setToolTip("Open the help panel for this page")
+        help_button.setStyleSheet(
+            f"QPushButton {{ background: {self.active_palette.accent}; "
+            f"color: {self.active_palette.bg}; font-weight: bold; border: none; "
+            f"border-radius: {round(13 * self._ui_scale)}px; font-size: 15px; }}"
+        )
+        help_button.clicked.connect(self._toggle_help)
+        bar_layout.addWidget(help_button)
+        return bar, help_button
+
+    def _help_panel_expanded(self) -> bool:
+        """Return whether the help panel is currently expanded."""
+        return self._help_expanded
+
+    def _toggle_help(self) -> None:
+        """Expand or collapse the help panel."""
+        if self._help_expanded:
+            self._collapse_help()
+        else:
+            self._expand_help()
+
+    def _expand_help(self) -> None:
+        """Expand the help panel to a sensible width and fill in the current page."""
+        sizes = self._content_splitter.sizes()
+        total = sum(sizes) if sizes else round(1280 * self._ui_scale)
+        help_width = round(min(total * 0.38, 520 * self._ui_scale))
+        self._content_splitter.setSizes([max(total - help_width, 1), help_width])
+        self._help_panel.setVisible(True)
+        self._help_expanded = True
+        self._update_help_for_current_page()
+
+    def _collapse_help(self) -> None:
+        """Collapse (hide) the help panel, giving its space back to the page stack."""
+        self._help_panel.setVisible(False)
+        self._help_expanded = False
+
+    def _update_help_for_current_page(self) -> None:
+        """Fill the help panel with the current page's help and set its title."""
+        page_name = type(self._stack.currentWidget()).__name__
+        display = self._nav_label(page_name)
+        self._help_panel.set_help(page_name, help_for_page(page_name), title=f"{display} — Help")
+        self._page_title_label.setText(display)
+
+    def _nav_label(self, page_class_name: str) -> str:
+        """Return the display label for a page class name."""
+        for label, name in self.NAVIGATION:
+            if name == page_class_name:
+                return label
+        return page_class_name
+
+    def _on_help_navigate(self, page_class_name: str) -> None:
+        """
+        Navigate to a page when a ``primut://`` help link is clicked.
+
+        The URL authority is lower-cased by Qt, so the target is matched
+        case-insensitively against the known page class names.
+
+        :param page_class_name: the target page (case may be altered).
+        """
+        wanted = page_class_name.strip().lower()
+        for _label, name in self.NAVIGATION:
+            if name.lower() == wanted:
+                self.show_frame(name)
+                return
+        self._status_bar.showMessage(f"No such page: {page_class_name}")
 
     def show_frame(self, page_class_name: str) -> None:
         """
@@ -162,6 +284,9 @@ class MutagenesisApp(QMainWindow):
         for name, button in self._nav_buttons.items():
             button.setStyleSheet(self._nav_button_style(name == page_class_name))
         self._status_bar.showMessage(page_class_name)
+        # Refresh the help panel for the newly shown page.
+        if self._help_panel_expanded():
+            self._update_help_for_current_page()
 
     def _page_index(self, page_class_name: str) -> int:
         """Return the stack index for a page class name."""

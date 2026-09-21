@@ -2,7 +2,7 @@
   "version": 2,
   "sessionId": "session-21778da9-8982-4613-a5e3-3f5d11a2a103",
   "cwd": "/lair/source/projects/science/bioinformatics/primut",
-  "updatedAt": 1789715518918,
+  "updatedAt": 1789983844121,
   "checkpoints": [
     {
       "turn": 1,
@@ -395,6 +395,22 @@
       "after": {
         "commit": "70a38f0ca4612fc4881ab270e4ce054711c8be20",
         "time": 1789715518836
+      }
+    },
+    {
+      "turn": 30,
+      "commit": "38f5ffcf2c68b407996b69f1b922361d8c78ea56",
+      "parent": "5198425ca426f39d2305f87aeb0a0d799fcdcf1b",
+      "time": 1789983420013,
+      "untracked": [
+        "mutagenesis_protocol.html",
+        "mutagenesis_protocol.pdf",
+        "protocol_data.json"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "7e232af772932c8ee8166fe0f765e11678085f8a",
+        "time": 1789983844019
       }
     }
   ],

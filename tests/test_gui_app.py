@@ -371,3 +371,72 @@ def test_input_page_mutation_added_to_box(app_instance, qapp) -> None:
     page._on_mutation_selected("M1K")
     qapp.processEvents()
     assert "M1K" in page._mutations_box.get_content()
+
+
+def test_help_panel_exists_and_starts_collapsed(app_instance) -> None:
+    """Every page shares a top-right '?' button and a collapsible help panel."""
+    assert app_instance._help_button is not None
+    assert app_instance._help_panel is not None
+    assert not app_instance._help_panel_expanded()
+
+
+def test_help_button_toggles_panel(app_instance, qapp) -> None:
+    """Clicking '?' opens the panel; the close button collapses it."""
+    app_instance._help_button.click()
+    qapp.processEvents()
+    assert app_instance._help_panel_expanded()
+    # The close button collapses the panel.
+    app_instance._help_panel.close_requested.emit()
+    qapp.processEvents()
+    assert not app_instance._help_panel_expanded()
+    # Toggling again re-opens it.
+    app_instance._help_button.click()
+    qapp.processEvents()
+    assert app_instance._help_panel_expanded()
+
+
+def test_help_panel_shows_current_page(app_instance, qapp) -> None:
+    """The panel shows the current page's help and updates on navigation."""
+    app_instance.show_frame("InputPage")
+    qapp.processEvents()
+    app_instance._expand_help()
+    qapp.processEvents()
+    assert "User Input" in app_instance._help_panel._title_label.text()
+    # Navigate to another page while the panel is open: the help refreshes.
+    app_instance.show_frame("PrimerPage")
+    qapp.processEvents()
+    assert "Primer" in app_instance._help_panel._title_label.text()
+
+
+def test_help_link_navigates(app_instance, qapp) -> None:
+    """A primut:// link in the help panel navigates to the target page."""
+    from PySide6.QtCore import QUrl
+
+    app_instance.show_frame("InputPage")
+    qapp.processEvents()
+    app_instance._expand_help()
+    qapp.processEvents()
+    app_instance._help_panel._browser.link_clicked.emit(QUrl("primut://SlicePage"))
+    qapp.processEvents()
+    assert type(app_instance._stack.currentWidget()).__name__ == "SlicePage"
+
+
+def test_help_content_covers_all_pages() -> None:
+    """Every page has dedicated help text including the general introduction."""
+    from primut.gui.app import MutagenesisApp
+    from primut.gui.help_content import help_for_page
+
+    for _label, name in MutagenesisApp.NAVIGATION:
+        html = help_for_page(name)
+        assert len(html) > 50, f"{name} has no help"
+        assert "What is PriMut" in html
+        assert "primut://" in html, f"{name} help has no cross-links"
+
+
+def test_help_panel_link_casing(app_instance, qapp) -> None:
+    """Lower-cased URL authorities still resolve to the right page."""
+    app_instance.show_frame("SelectionPage")
+    qapp.processEvents()
+    app_instance._on_help_navigate("inputpage")
+    qapp.processEvents()
+    assert type(app_instance._stack.currentWidget()).__name__ == "InputPage"
