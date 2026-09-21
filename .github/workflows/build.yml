@@ -16,14 +16,15 @@ jobs:
       fail-fast: false
       matrix:
         # PyCrucible builds a native binary (no cross-compilation), so each
-        # OS runner produces the executable for that platform.
+        # OS runner produces the executable for that platform. Windows
+        # executables carry the .exe extension.
         include:
           - os: ubuntu-latest
-            artifact: primut-linux-x86_64
+            output: primut-linux-x86_64
           - os: windows-latest
-            artifact: primut-windows-x86_64
+            output: primut-windows-x86_64.exe
           - os: macos-latest
-            artifact: primut-macos-aarch64
+            output: primut-macos-aarch64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -40,20 +41,29 @@ jobs:
         run: uv sync --group packaging --frozen
         shell: bash
 
+      # PyCrucible writes the launcher to the exact -o path and does NOT create
+      # missing parent directories; dist/ is not tracked, so create it first.
+      - name: Prepare output directory
+        run: mkdir -p dist
+        shell: bash
+
       # Build the standalone executable. `--embed .` points PyCrucible at the
-      # project root (which holds pyproject.toml + uv.lock). `--uv-path` uses
-      # the uv installed by setup-uv so no separate uv download is needed.
+      # project root; the entrypoint and file patterns come from the
+      # [tool.pycrucible] section of pyproject.toml. At first run the binary
+      # rebuilds the environment from uv.lock (via the embedded uv) and starts
+      # the application. `--uv-path` uses the uv installed by setup-uv so no
+      # separate uv download is needed at build time.
       - name: Build standalone executable
         run: >
           uv run --frozen pycrucible
           --embed .
-          -o dist/primut-${{ matrix.os }}
+          -o dist/${{ matrix.output }}
           --uv-path "$(which uv)"
         shell: bash
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: dist/primut-${{ matrix.os }}
+          name: ${{ matrix.output }}
+          path: dist/${{ matrix.output }}
           if-no-files-found: error

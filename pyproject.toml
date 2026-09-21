@@ -76,6 +76,42 @@ packaging = [
 #   #"packages/my-lib",
 # ]
 
+# Configuration for the standalone-executable build (see
+# .github/workflows/build.yml). The PyCrucible builder embeds the project
+# files; on first run the embedded uv rebuilds the environment from uv.lock,
+# then executes the entrypoint inside it.
+[tool.pycrucible]
+# Launch the application via the package's __main__ module (GUI by default).
+# Runtime arguments are passed straight through,
+# e.g. `primut.exe --cli primer ...`.
+entrypoint = "src/primut/__main__.py"
+
+[tool.pycrucible.options]
+# Extract the payload into a temporary directory instead of next to the binary
+# so the executable also works from a read-only install location.
+extract_to_temp = true
+
+[tool.pycrucible.patterns]
+# The package source is embedded; pyproject.toml and uv.lock are included by
+# the builder automatically. Everything else (docs, tests, build artifacts) is
+# excluded.
+include = [
+  "**/*.py",
+  # Referenced by `readme =` in pyproject.toml; required to build the package.
+  "README.md",
+]
+exclude = [
+  ".venv/**",
+  ".git/**",
+  ".dsh/**",
+  "dist/**",
+  "build/**",
+  "tests/**",
+  "docs/**",
+  "**/__pycache__/**",
+  "**/*.pyc",
+]
+
 [tool.ruff]
 line-length = 120
 lint.select = [
