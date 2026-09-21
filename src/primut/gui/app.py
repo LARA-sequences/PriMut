@@ -209,10 +209,13 @@ class MutagenesisApp(QMainWindow):
         help_button.setFixedSize(round(30 * self._ui_scale), round(26 * self._ui_scale))
         help_button.setCursor(Qt.CursorShape.PointingHandCursor)
         help_button.setToolTip("Open the help panel for this page")
+        # White text on the accent background gives reliable contrast on every
+        # scheme (the accent is a saturated hue, so white is always legible).
+        radius = round(13 * self._ui_scale)
         help_button.setStyleSheet(
             f"QPushButton {{ background: {self.active_palette.accent}; "
-            f"color: {self.active_palette.bg}; font-weight: bold; border: none; "
-            f"border-radius: {round(13 * self._ui_scale)}px; font-size: 15px; }}"
+            f"color: #ffffff; font-weight: bold; border: none; "
+            f"border-radius: {radius}px; font-size: 16px; }}"
         )
         help_button.clicked.connect(self._toggle_help)
         bar_layout.addWidget(help_button)
@@ -245,11 +248,14 @@ class MutagenesisApp(QMainWindow):
         self._help_expanded = False
 
     def _update_help_for_current_page(self) -> None:
-        """Fill the help panel with the current page's help and set its title."""
+        """Fill the help panel with the current page's help (without touching history)."""
         page_name = type(self._stack.currentWidget()).__name__
         display = self._nav_label(page_name)
-        self._help_panel.set_help(page_name, help_for_page(page_name), title=f"{display} — Help")
         self._page_title_label.setText(display)
+        # Only re-render if the panel isn't already showing this page (avoids a
+        # redundant re-render when a panel link already navigated the panel).
+        if self._help_panel.current_page() != page_name:
+            self._help_panel.set_help(page_name, help_for_page(page_name), title=display)
 
     def _nav_label(self, page_class_name: str) -> str:
         """Return the display label for a page class name."""
@@ -260,19 +266,16 @@ class MutagenesisApp(QMainWindow):
 
     def _on_help_navigate(self, page_class_name: str) -> None:
         """
-        Navigate to a page when a ``primut://`` help link is clicked.
+        Keep the main page in sync when the help panel navigates to a module.
 
-        The URL authority is lower-cased by Qt, so the target is matched
-        case-insensitively against the known page class names.
+        The panel already shows the module's help (it navigates internally);
+        this just mirrors the change in the main page stack so the user can act
+        on the module they are reading about.
 
-        :param page_class_name: the target page (case may be altered).
+        :param page_class_name: the module the panel navigated to.
         """
-        wanted = page_class_name.strip().lower()
-        for _label, name in self.NAVIGATION:
-            if name.lower() == wanted:
-                self.show_frame(name)
-                return
-        self._status_bar.showMessage(f"No such page: {page_class_name}")
+        if type(self._stack.currentWidget()).__name__ != page_class_name:
+            self.show_frame(page_class_name)
 
     def show_frame(self, page_class_name: str) -> None:
         """

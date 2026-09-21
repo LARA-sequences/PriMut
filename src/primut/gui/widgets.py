@@ -34,6 +34,46 @@ if TYPE_CHECKING:
     from primut.gui.theme import ColorPalette
 
 
+def svg_icon_pixmap(svg: str, size: int, color: str) -> QPixmap:
+    """
+    Render an SVG (with a single-colour placeholder) into a ``QPixmap``.
+
+    The ``{c}`` placeholder in the SVG is replaced with the requested colour so
+    the icon matches the current palette. This gives reliable, crisp icons that
+    don't depend on the system font having a particular glyph.
+
+    :param svg: the SVG source (may contain ``{c}`` for the fill/stroke colour).
+    :param size: the rendered square size in pixels.
+    :param color: the hex colour to use for the icon strokes/fills.
+    :return: the rendered pixmap (transparent background).
+    """
+    source = svg.replace("{c}", color)
+    renderer = QSvgRenderer(source.encode("utf-8"))
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    renderer.render(painter, QRectF(0, 0, size, size))
+    painter.end()
+    return pixmap
+
+
+#: A simple "home" glyph (house outline) as SVG.
+_HOME_SVG: str = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+    'stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M3 10.5 12 3l9 7.5"/>'
+    '<path d="M5 9.5V20h14V9.5"/>'
+    '<path d="M9.5 20v-6h5v6"/></svg>'
+)
+
+#: A simple "close" glyph (X) as SVG.
+_CLOSE_SVG: str = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+    'stroke="{c}" stroke-width="2.4" stroke-linecap="round">'
+    '<path d="M6 6l12 12M18 6L6 18"/></svg>'
+)
+
+
 class Worker(QThread):
     """
     A background thread that runs a callable and reports the outcome via signals.
@@ -661,16 +701,16 @@ class _HelpTextBrowser(QTextBrowser):
 
 class HelpPanel(QWidget):
     """
-    A resizable help side panel.
+    A resizable, self-contained help side panel.
 
-    Shows HTML help text for the current page in a :class:`QTextBrowser`, with a
-    header (title + close button). Cross-module links (``primut://PageName``)
-    are intercepted and emitted via :attr:`navigate_requested` so the host window
-    can switch pages. The panel itself is made resizable by its host placing it
-    in a :class:`QSplitter`.
+    Shows HTML help for a module in a :class:`QTextBrowser`, with a navigation
+    header (back button + title + close button). Cross-module links
+    (``primut://PageName``) are intercepted and used to navigate *within* the
+    panel, with a back button to return to the previous topic. The panel is made
+    resizable by its host placing it in a :class:`QSplitter`.
     """
 
-    #: Emitted with a page class name when a ``primut://`` link is clicked.
+    #: Emitted with a page class name when the panel navigates to a module.
     navigate_requested = Signal(str)
 
     #: Emitted when the user closes the panel.
@@ -684,24 +724,26 @@ class HelpPanel(QWidget):
         """
         super().__init__(parent)
         self.setAccessibleName("HelpPanel")
+        self._current_page: str = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Header row: title on the left, close button on the right.
+        # Header row: Home button + title on the left, Close button on the right.
+        # Both use SVG icons (rendered to pixmaps) so they don't depend on the
+        # system font having a particular glyph.
         header = QWidget()
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(12, 8, 8, 8)
-        header_layout.setSpacing(8)
+        header_layout.setContentsMargins(8, 8, 8, 8)
+        header_layout.setSpacing(6)
+        self._home_button = self._make_icon_button(_HOME_SVG, "Home", "Show the main help overview")
+        self._home_button.clicked.connect(self._on_home)
+        header_layout.addWidget(self._home_button)
         self._title_label = QLabel("Help")
         self._title_label.setStyleSheet("font-weight: bold;")
         header_layout.addWidget(self._title_label)
         header_layout.addStretch(1)
-        self._close_button = QPushButton("\u00d7")
-        self._close_button.setFixedWidth(28)
-        self._close_button.setFixedHeight(24)
-        self._close_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._close_button.setToolTip("Close the help panel")
+        self._close_button = self._make_icon_button(_CLOSE_SVG, "Close", "Close the help panel")
         self._close_button.clicked.connect(self.close_requested.emit)
         header_layout.addWidget(self._close_button)
         layout.addWidget(header)
@@ -712,33 +754,92 @@ class HelpPanel(QWidget):
         self._browser.link_clicked.connect(self._on_link)
         layout.addWidget(self._browser, 1)
 
+    def _make_icon_button(self, svg: str, text: str, tip: str) -> QPushButton:
+        """
+        Create a small icon button from an SVG glyph.
+
+        :param svg: the SVG source (with a ``{c}`` colour placeholder).
+        :param text: the button's text (for accessibility).
+        :param tip: the tooltip.
+        :return: the configured button.
+        """
+        # Use the window foreground colour for the icon so it matches the theme.
+        from PySide6.QtGui import QPalette
+
+        color = self.palette().color(QPalette.ColorRole.WindowText).name()
+        button = QPushButton(text)
+        button.setFixedWidth(28)
+        button.setFixedHeight(24)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setToolTip(tip)
+        pixmap = svg_icon_pixmap(svg, 18, color)
+        button.setIcon(pixmap)
+        button.setIconSize(pixmap.size())
+        button.setStyleSheet("QPushButton { border: none; background: transparent; }")
+        return button
+
+    def _on_home(self) -> None:
+        """Return to the main help overview (the Home page)."""
+        self._go_to("SelectionPage")
+
     def _on_link(self, url: QUrl) -> None:
         """
-        Handle a link click: emit ``navigate_requested`` for internal links.
+        Handle a link click: navigate within the panel for internal links.
 
         :param url: the clicked URL.
         """
-        from primut.gui.help_content import LINK_SCHEME
+        from primut.gui.help_content import LINK_SCHEME, PAGE_HELP
 
         if url.scheme() == LINK_SCHEME:
-            # Strip the scheme from the full URL string so the page name keeps
-            # its original casing (QUrl.host() lower-cases the authority).
-            page = url.toString().removeprefix(f"{LINK_SCHEME}://").strip("/")
-            if page:
-                self.navigate_requested.emit(page)
+            # Strip the scheme from the full URL string (QUrl.host() would
+            # lower-case the authority); match the page name case-insensitively.
+            wanted = url.toString().removeprefix(f"{LINK_SCHEME}://").strip("/").lower()
+            for page in PAGE_HELP:
+                if page.lower() == wanted:
+                    self._go_to(page)
+                    return
+
+    def _go_to(self, page_name: str) -> None:
+        """
+        Show the help for a module.
+
+        :param page_name: the page class name to show help for.
+        """
+        from primut.gui.help_content import PAGE_HELP_TITLE, help_for_page
+
+        self._current_page = page_name
+        self._title_label.setText(PAGE_HELP_TITLE.get(page_name, "Help"))
+        self._browser.setHtml(help_for_page(page_name))
+        self._browser.home()
+        self.navigate_requested.emit(page_name)
 
     def set_help(self, page_name: str, html: str, title: str = "Help") -> None:
         """
-        Set the panel's content and title.
+        Set the panel's content and title without emitting a navigation.
 
         :param page_name: the page the help is for (for the title).
         :param html: the HTML help content.
         :param title: the header title to show.
         """
-        del page_name
+        self._current_page = page_name
         self._title_label.setText(title)
         self._browser.setHtml(html)
         self._browser.home()
+
+    def go_to(self, page_name: str) -> None:
+        """
+        Public navigation entry point (e.g. when the main page changes).
+
+        :param page_name: the page class name to show help for.
+        """
+        from primut.gui.help_content import PAGE_HELP
+
+        if page_name in PAGE_HELP:
+            self._go_to(page_name)
+
+    def current_page(self) -> str:
+        """Return the page the panel is currently showing help for."""
+        return self._current_page
 
     def show_close_button(self, visible: bool) -> None:
         """

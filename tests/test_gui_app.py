@@ -405,20 +405,52 @@ def test_help_panel_shows_current_page(app_instance, qapp) -> None:
     # Navigate to another page while the panel is open: the help refreshes.
     app_instance.show_frame("PrimerPage")
     qapp.processEvents()
+    assert app_instance._help_panel.current_page() == "PrimerPage"
     assert "Primer" in app_instance._help_panel._title_label.text()
 
 
-def test_help_link_navigates(app_instance, qapp) -> None:
-    """A primut:// link in the help panel navigates to the target page."""
+def test_help_link_navigates_in_panel(app_instance, qapp) -> None:
+    """A primut:// link navigates the help panel (and mirrors the main page)."""
     from PySide6.QtCore import QUrl
 
     app_instance.show_frame("InputPage")
     qapp.processEvents()
     app_instance._expand_help()
     qapp.processEvents()
-    app_instance._help_panel._browser.link_clicked.emit(QUrl("primut://SlicePage"))
+    panel = app_instance._help_panel
+    panel._browser.link_clicked.emit(QUrl("primut://SlicePage"))
     qapp.processEvents()
+    assert panel.current_page() == "SlicePage"
+    # The main page mirrors the panel navigation.
     assert type(app_instance._stack.currentWidget()).__name__ == "SlicePage"
+
+
+def test_help_home_button_returns_to_main_help(app_instance, qapp) -> None:
+    """The Home button returns to the main help overview from any subtopic."""
+    from PySide6.QtCore import QUrl
+
+    app_instance.show_frame("InputPage")
+    qapp.processEvents()
+    app_instance._expand_help()
+    qapp.processEvents()
+    panel = app_instance._help_panel
+    # Navigate into a subtopic via a link.
+    panel._browser.link_clicked.emit(QUrl("primut://PrimerPage"))
+    qapp.processEvents()
+    assert panel.current_page() == "PrimerPage"
+    # The Home button returns to the main help (the Home/SelectionPage overview).
+    panel._home_button.click()
+    qapp.processEvents()
+    assert panel.current_page() == "SelectionPage"
+    # The main page mirrors the Home navigation too.
+    assert type(app_instance._stack.currentWidget()).__name__ == "SelectionPage"
+
+
+def test_help_icons_are_present(app_instance) -> None:
+    """The Home and Close buttons carry real (non-null) icon pixmaps."""
+    panel = app_instance._help_panel
+    assert not panel._home_button.icon().isNull()
+    assert not panel._close_button.icon().isNull()
 
 
 def test_help_content_covers_all_pages() -> None:
@@ -434,9 +466,14 @@ def test_help_content_covers_all_pages() -> None:
 
 
 def test_help_panel_link_casing(app_instance, qapp) -> None:
-    """Lower-cased URL authorities still resolve to the right page."""
+    """A lower-cased URL authority still resolves to the right page."""
+    from PySide6.QtCore import QUrl
+
     app_instance.show_frame("SelectionPage")
     qapp.processEvents()
-    app_instance._on_help_navigate("inputpage")
+    app_instance._expand_help()
     qapp.processEvents()
-    assert type(app_instance._stack.currentWidget()).__name__ == "InputPage"
+    # QUrl lower-cases the authority; the panel must still resolve "inputpage".
+    app_instance._help_panel._on_link(QUrl("primut://InputPage"))
+    qapp.processEvents()
+    assert app_instance._help_panel.current_page() == "InputPage"

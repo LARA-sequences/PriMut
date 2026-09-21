@@ -177,6 +177,21 @@ _FALLBACK: str = """
 {intro}
 """
 
+#: Short display titles for each module (used in the help panel header).
+PAGE_HELP_TITLE: dict[str, str] = {
+    "SelectionPage": "Home",
+    "InputPage": "User Input",
+    "DatabankPage": "Variant Databank",
+    "WtProteinPage": "Wildtype Protein",
+    "VariantProteinPage": "Variant Proteins",
+    "ProtocolPage": "Protocol Results",
+    "PrimerPage": "Primer",
+    "MutationExtractorPage": "Mutation Extractor",
+    "MutationFailurePage": "Mutation Eraser",
+    "SlicePage": "SLiCE Designer",
+    "SettingsPage": "Settings",
+}
+
 
 def help_for_page(page_class_name: str) -> str:
     """
