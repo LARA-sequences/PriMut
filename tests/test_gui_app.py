@@ -477,3 +477,124 @@ def test_help_panel_link_casing(app_instance, qapp) -> None:
     app_instance._help_panel._on_link(QUrl("primut://InputPage"))
     qapp.processEvents()
     assert app_instance._help_panel.current_page() == "InputPage"
+
+
+def _send_real_click(browser: object, x: float, y: float) -> None:
+    """
+    Send a real left-button press+release at (x, y) in browser viewport coords.
+
+    :param browser: the ``QTextBrowser`` to click on.
+    :param x: the viewport x coordinate.
+    :param y: the viewport y coordinate.
+    """
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    app = QApplication.instance()
+    assert app is not None
+    pos = QPointF(x, y)
+    viewport = browser.viewport()  # type: ignore[union-attr]
+    press = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        pos,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    release = QMouseEvent(
+        QEvent.Type.MouseButtonRelease,
+        pos,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    app.sendEvent(viewport, press)
+    app.sendEvent(viewport, release)
+
+
+def _find_link_point(browser: object, target: str) -> tuple[float, float] | None:
+    """
+    Locate a rendered ``primut://`` link whose URL contains ``target``.
+
+    Scans the document's character formats for anchors, then uses
+    ``anchorAt`` (document coordinates) to find a rendered pixel that resolves
+    to the link, converting to viewport coordinates.
+
+    :param browser: the ``QTextBrowser`` to search.
+    :param target: a substring of the target link's URL.
+    :return: the viewport (x, y) to click, or ``None`` if no link is found.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QTextCursor
+
+    doc = browser.document()  # type: ignore[union-attr]
+    cursor = QTextCursor(doc)
+    for pos in range(doc.characterCount() - 1):
+        cursor.setPosition(pos)
+        fmt = cursor.charFormat()
+        if fmt.isAnchor() and target in fmt.anchorHref():
+            block = doc.findBlock(pos)
+            rect = doc.documentLayout().blockBoundingRect(block)
+            offset_x = browser.horizontalScrollBar().value()  # type: ignore[union-attr]
+            offset_y = browser.verticalScrollBar().value()  # type: ignore[union-attr]
+            for y in range(int(rect.top()) + 2, int(rect.bottom()) - 1, 2):
+                for x in range(int(rect.left()), int(rect.right()), 2):
+                    url = browser.anchorAt(QPoint(x, y))  # type: ignore[union-attr]
+                    if target in url:
+                        return float(x - offset_x), float(y - offset_y)
+            return None
+    return None
+
+
+def test_help_link_real_mouse_click(app_instance, qapp) -> None:
+    """
+    Clicking a rendered link with a real mouse event navigates the panel.
+
+    Regression test: the browser previously shadowed Qt's ``anchorClicked``
+    signal with a Python method, so genuine clicks reached nothing.
+    """
+    app_instance.show()
+    app_instance.resize(1280, 780)
+    qapp.processEvents()
+    app_instance.show_frame("InputPage")
+    qapp.processEvents()
+    app_instance._expand_help()
+    qapp.processEvents()
+    panel = app_instance._help_panel
+    assert panel.current_page() == "InputPage"
+    point = _find_link_point(panel._browser, "PrimerPage")
+    assert point is not None, "the PrimerPage link was not rendered"
+    _send_real_click(panel._browser, *point)
+    qapp.processEvents()
+    assert panel.current_page() == "PrimerPage"
+    # The main page mirrors the in-panel navigation.
+    assert type(app_instance._stack.currentWidget()).__name__ == "PrimerPage"
+    app_instance.close()
+
+
+def test_help_link_color_contrast(app_instance, qapp) -> None:
+    """Help links keep a >= 4.5:1 contrast ratio against the panel background."""
+    from PySide6.QtGui import QPalette
+
+    app_instance.show()
+    qapp.processEvents()
+    app_instance._expand_help()
+    qapp.processEvents()
+    browser = app_instance._help_panel._browser
+
+    def luminance(hex_color: str) -> float:
+        """Relative luminance of a ``#rrggbb`` colour (WCAG)."""
+        hex_color = hex_color.lstrip("#")
+        r, g, b = (int(hex_color[i : i + 2], 16) / 255 for i in (0, 2, 4))
+        channel = lambda c: c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4  # noqa: E731
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+    for scheme in (ColorScheme.DARK, ColorScheme.LIGHT):
+        app_instance.apply_color_scheme(scheme)
+        qapp.processEvents()
+        link = browser.palette().color(QPalette.ColorRole.Link).name()
+        background = browser.palette().color(QPalette.ColorRole.Base).name()
+        light, dark = sorted((luminance(link), luminance(background)), reverse=True)
+        ratio = (light + 0.05) / (dark + 0.05)
+        assert ratio >= 4.5, f"link contrast {ratio:.1f}:1 on {scheme.name}"
+    app_instance.close()

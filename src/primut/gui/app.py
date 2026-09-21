@@ -378,6 +378,9 @@ class MutagenesisApp(QMainWindow):
         apply_palette(self, scheme)
         # Re-style the sidebar + status bar with the new palette.
         self._sidebar.setStyleSheet(f"QFrame#Sidebar {{ background: {self.active_palette.bg_secondary}; }}")
+        # Re-tint the help panel's links for the new scheme.
+        if hasattr(self, "_help_panel"):
+            self._help_panel._apply_link_colors()
         self._status_bar.setStyleSheet(
             f"QStatusBar {{ background: {self.active_palette.bg_secondary}; color: {self.active_palette.fg}; }}"
         )

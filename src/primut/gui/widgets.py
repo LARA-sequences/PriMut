@@ -689,14 +689,11 @@ class _HelpTextBrowser(QTextBrowser):
         """
         super().__init__(parent)
         self.setOpenExternalLinks(False)
-
-    def anchorClicked(self, url: QUrl) -> None:  # type: ignore[override]
-        """
-        Intercept an anchor click and emit :attr:`link_clicked`.
-
-        :param url: the clicked URL.
-        """
-        self.link_clicked.emit(url)
+        self.setOpenLinks(False)
+        # Connect the *real* Qt signal. (Overriding ``anchorClicked`` with a
+        # Python method would be shadowed by the C++ signal, so clicks would
+        # emit a signal that nothing is connected to.)
+        self.anchorClicked.connect(self.link_clicked.emit)
 
 
 class HelpPanel(QWidget):
@@ -750,9 +747,27 @@ class HelpPanel(QWidget):
 
         # The HTML content.
         self._browser = _HelpTextBrowser()
-        self._browser.setOpenLinks(True)
         self._browser.link_clicked.connect(self._on_link)
+        self._apply_link_colors()
         layout.addWidget(self._browser, 1)
+
+    def _apply_link_colors(self) -> None:
+        """
+        Give the browser link colours that contrast with the current scheme.
+
+        The application palette does not set the ``Link`` role, so Qt would fall
+        back to its default dark blue, which is hard to read on dark schemes.
+        Call this again whenever the colour scheme changes.
+        """
+        from PySide6.QtGui import QColor, QPalette
+
+        dark_bg = self.palette().color(QPalette.ColorRole.Window).lightnessF() < 0.5
+        link = QColor("#7dd3fc") if dark_bg else QColor("#1d4ed8")
+        visited = QColor("#c4b5fd") if dark_bg else QColor("#6d28d9")
+        pal = self._browser.palette()
+        pal.setColor(QPalette.ColorRole.Link, link)
+        pal.setColor(QPalette.ColorRole.LinkVisited, visited)
+        self._browser.setPalette(pal)
 
     def _make_icon_button(self, svg: str, text: str, tip: str) -> QPushButton:
         """
