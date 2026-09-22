@@ -48,6 +48,7 @@ PriMut expects three inputs to begin a mutagenesis project:
 | **DNA template sequence** | Full coding sequence **including the stop codon**, plus flanking regions of exactly **30 bp** upstream and downstream of the CDS. |
 | **Target variant list** | One variant per line, mutations within a variant comma-separated in single-letter format (e.g. `N123G, P18A` on one line, `L58A` on the next). Mutations picked in the sequence view append to the current (last) line; a **New variant** control starts a line for another variant. Alternatively, protein sequences in a FASTA file — mutations are extracted automatically via pairwise Needleman–Wunsch alignment against the template. |
 | **User-defined label** | A short identifier prefix used to generate unique construct IDs (e.g. `3FCR-4M-001`) across the protocol and databank. **Defaults to the entered PDB code or UniProt accession** (PDB preferred, e.g. `4HHB-`) and is not overridden once the user edits it. |
+| **Project name** | The name of the project these variants belong to, used to group variants in the Variant Databank (§5.2). Entered here; defaults to the sequence name (PDB/UniProt) when left blank. Variants committed by this run are tagged with it (`variant.project`). |
 
 **Multiple variants & automatic databank commit.** The target list supports any number of variants (one per line). The variant prefix is kept in sync with the PDB code / UniProt accession as they are entered (PDB preferred), and a manual prefix edit takes precedence. When the user **fetches, pastes, or uploads a new sequence**, PriMut first stores the variants for the *previous* sequence in the variant databank (§5), labelling each to include that sequence (e.g. `4HHB-01`, `4HHB-02`), and then clears the inputs for the new sequence. Committing is idempotent: a variant whose mutation set is already recorded under the same sequence name is not re-added, so running the workflow and changing sequence never duplicate entries.
 
@@ -193,6 +194,7 @@ class Variant(_RecordBase, SQLModel, table=True):
     mutations: str = Field(default="", index=True)    # comma-separated, e.g. "N123G, P18A"
     dna: str | None = None                            # resulting DNA sequence (optional)
     wt_label: str | None = None                       # -> WildtypeSequence.name
+    project: str | None = Field(default=None, index=True)  # project name (User Input)
 
 class WildtypeSequence(_RecordBase, SQLModel, table=True):
     """A stored wild-type (template) DNA sequence — the reference frame."""
@@ -223,7 +225,7 @@ SQLModel.metadata.create_all(engine)
 
 Tables, columns, indexes, and uniqueness constraints are all derived from the class definitions — no hand-written DDL.
 
-**Schema migration for pre-existing databases.** SQLite's `create_all` creates missing tables but never adds columns to existing ones, so PriMut applies a lightweight forward migration on startup: for every table that has gained columns since an earlier version, `PRAGMA table_info` is compared against the model and any missing column is added with `ALTER TABLE … ADD COLUMN` (inside a transaction). Current migration set: `wildtypesequence.pdb_code` and `wildtypesequence.uniprot_accession` (the `workflow` table is simply created by `create_all`).
+**Schema migration for pre-existing databases.** SQLite's `create_all` creates missing tables but never adds columns to existing ones, so PriMut applies a lightweight forward migration on startup: for every table that has gained columns since an earlier version, `PRAGMA table_info` is compared against the model and any missing column is added with `ALTER TABLE … ADD COLUMN` (inside a transaction). Current migration set: `wildtypesequence.pdb_code`, `wildtypesequence.uniprot_accession`, and `variant.project` (the `workflow` table is simply created by `create_all`).
 
 **Database location.** The database file is `~/.primut/primut.db` by default. The path can be overridden with the **`PRIMUT_DB_PATH`** environment variable (used by the test-suite and for portable installs).
 
@@ -235,11 +237,12 @@ Tables, columns, indexes, and uniqueness constraints are all derived from the cl
 At the start of a new project, PriMut queries the database to identify existing variants matching the new targets — either as final variants (no re-synthesis needed) or as intermediate templates (reducing steps). This supports the iterative nature of machine-learning-guided engineering campaigns where successive prediction rounds target overlapping mutation sets.
 
 ### 5.2 GUI management
-The database can be browsed directly within the GUI to:
-- Search for specific mutations or a certain number of mutations (SQLModel query builder, e.g. `select(Variant).where(Variant.label.like(...))`)
-- **Edit** individual entries (SQLModel `session.add()` / `session.commit()`)
-- **Delete** entries if needed (`session.delete()`)
-- **Undo** the last change (in-memory undo stack, not a DB-level rollback)
+The **Variant Databank** page is organised around **projects** (the `variant.project` name entered on the User Input page). It **first lists all available projects** with their variant counts; variants with no project are grouped under an *(unassigned)* entry.
+
+- **Selecting a project** opens a high-performance **sequence alignment** of that project's variants: one row per variant, one column per residue, each cell coloured by a configurable scheme (§5A.4). All variants share the same wild-type, so they are aligned column-for-column (each variant's sequence is the WT protein with its mutations applied).
+- **Column selection:** clicking a column (Ctrl/⌘-click to add, Shift-click for a range) de-emphasises the rest of the alignment — the unselected columns keep their letter and shape but lose most of their hue (a semi-transparent neutral wash), so the selection stands out. A **Clear selection** button restores the fully coloured view, and a **← All projects** button returns to the project list.
+- **Performance:** the coloured grid is rendered once into a Qt `QPixmap` cache; scrolling and redrawing are a single blit, and a selection change only repaints the (cheap) fade/highlight overlay. This keeps large alignments (many variants × long sequences) responsive on Qt 6.
+- Within a project the variants can still be managed: **search** by label or mutation count, **select / deselect**, **delete** (with undo), **add**, and **edit** (SQLModel `session.add()` / `session.delete()` / in-memory undo stack).
 
 ### 5.3 Undo
 Since SQLModel/SQLite transactions are not suitable for a multi-step undo history, PriMut keeps an **in-memory undo stack** of row snapshots (list of `(table, id, old_row_dict)` tuples). Each mutating operation pushes the affected rows onto the stack; "Undo Last Change" reverts them via the ORM. The stack is not persisted across sessions.
@@ -319,7 +322,27 @@ The GUI supports **configurable colour schemes** that can be selected and persis
 
 ### 5A.4 Persistence
 
-The selected colour scheme is stored in the `ConfigManager` (see §3A) and restored on application launch. The user can change the scheme at any time via a **Settings** dialog (appearance mode, colour theme, colourblind-safe palette).
+The selected colour scheme is stored in the `ConfigManager` (see §3A) and restored on application launch. The user can change the scheme at any time via the **Settings** page.
+
+### 5A.5 Configurable residue & alignment colour schemes (Settings)
+
+The **Settings** page is organised into meaningful **tabs** so each concern has its own place:
+
+- **Appearance** — the application colour scheme (the §5A.2 palettes) with a validated, labelled palette preview.
+- **Sequence** — the per-residue colour scheme for the sequence view (Classic, Hydrophobicity, CVD-safe, Monochrome) and the DNA→protein translation (genetic-code) table.
+- **Alignment** — the colour scheme for the variant alignment view (§5.2).
+
+The **alignment colour scheme** colours each cell of the alignment. Options:
+
+| Scheme | Description |
+|---|---|
+| **Residue (classic)** | Colours each cell by its amino acid (classic hydrophobicity-inspired palette). |
+| **Hydrophobicity** | Colours each cell by its amino acid, graded by hydrophobicity. |
+| **Colourblind-safe** | A CVD-safe per-residue palette (blue/orange/yellow family). |
+| **Conservation** | Colours a **column** by how variable it is across the aligned variants (conserved → one end of the gradient, fully variable → the other). |
+| **Monochrome** | Evenly-spaced lightness steps; every residue differs by luminance. |
+
+Every cell also shows its one-letter code, so no information relies on colour alone. The selected scheme is persisted in the `Config` (`alignment_color_scheme`) and applied live to any open alignment.
 
 ---
 

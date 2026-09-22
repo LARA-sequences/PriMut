@@ -39,6 +39,7 @@ src/primut/
 │   ├── plasmid_annotate.py  # PlasmidAnnotator: restriction-site + feature detection  [biopython]
 │   ├── build_order.py       # BuildOrderPlanner: greedy build-order optimisation  [pure Python]
 │   ├── alignment.py         # Pairwise alignment + mutation extraction from FASTA  [biopython]
+│   ├── variant_sequence.py  # Build variant protein sequences (WT translate + apply mutations) for the alignment  [pure Python]
 │   ├── graph_svg.py         # Strategy diagrams (primer design, build-order DAG, SLiCE) as pure SVG strings  [pure Python]
 │   └── config.py            # ConfigManager: persistent key-value settings  [pydantic]
 │
@@ -66,6 +67,9 @@ src/primut/
 │   ├── __init__.py
 │   ├── app.py               # MutagenesisApp: main window, navigation, config, recall_workflow()
 │   ├── theme.py             # Colour schemes + colourblind-safe palettes  [pydantic]
+│   ├── residue_colors.py    # Per-residue colour schemes for the sequence view  [pure Python]
+│   ├── alignment_colors.py  # Alignment colour schemes (residue / conservation)  [pure Python]
+│   ├── alignment_view.py    # High-performance (QPixmap-cached) variant alignment widget  [PySide6]
 │   ├── display.py           # Pre-flight display probe (check_display / diagnose_display)
 │   ├── help_content.py      # Context-sensitive per-page help HTML (primut:// links)
 │   ├── widgets.py           # Shared widgets (ScrollableFrame, StatusBadge, SvgImageWidget, ProtocolHtmlView, HelpPanel, etc.)
@@ -73,7 +77,7 @@ src/primut/
 │   │   ├── __init__.py
 │   │   ├── selection_page.py    # Home: intro, strategy SVGs, recent-workflow recall
 │   │   ├── input_page.py    # User Input: DNA, mutations, PDB/UniProt provenance, parameters, workflow trigger + saved workflows
-│   │   ├── databank_page.py # Variant Databank: browse, search, edit, delete
+│   │   ├── databank_page.py # Variant Databank: project list, variant alignment, search, edit, delete
 │   │   ├── wt_protein_page.py   # Wildtype Protein display
 │   │   ├── variant_protein_page.py  # Variant Protein display
 │   │   ├── protocol_page.py   # Protocol Results: in-window HTML view (WebEngine/QTextBrowser) + text summary + export
@@ -81,7 +85,7 @@ src/primut/
 │   │   ├── mutation_extractor_page.py  # FASTA → mutation extraction
 │   │   ├── mutation_failure_page.py    # Mutation Eraser / repair protocol
 │   │   ├── slice_page.py      # SLiCE Assembly Designer
-│   │   └── settings_page.py   # Colour scheme + appearance configuration
+│   │   └── settings_page.py   # Tabbed settings: Appearance / Sequence / Alignment
 │   └── dialogs.py           # Toplevel dialogs (sequence manager, label picker, variant editor)
 │
 │  ── DATA ──
@@ -206,6 +210,18 @@ src/primut/
 - [ ] Single substitution → exactly one mutation
 - [ ] Indel → gaps in alignment, no spurious mutations at gap positions
 - [ ] Performance: < 0.5 s for 1000-aa sequences (biopython's compiled backend)
+
+### 1.5a `src/primut/core/variant_sequence.py`
+
+**Responsibility:** Pure logic that builds each variant's protein sequence for the databank alignment. All variants in a project share one wild-type template and differ only by point mutations, so they are aligned column-for-column (no aligner needed).
+
+| Function | Signature | Notes |
+|---|---|---|
+| `wt_protein(dna: str, table: int = 11) -> str` | | Translate the full WT template (flanks + CDS + stop) to one-letter protein. |
+| `apply_mutations_to_protein(wt_protein: str, mutations: str, flank_size_bases: int = 30) -> str` | | Map 1-based coding positions to full-length protein indices (`position - 1 + flank_codons`) and substitute; ignores unparseable / out-of-range mutations. |
+| `variant_protein(dna: str, mutations: str, table: int = 11) -> str` | | `apply_mutations_to_protein(wt_protein(dna, table), mutations)`. |
+
+The flank offset (`FLANK_SIZE_BASES = 30`, i.e. 10 codons) matches the template convention so coding position 1 aligns with the CDS start (Methionine) in the translated protein.
 
 ### 1.6 Package `__init__.py` public API
 
@@ -441,6 +457,9 @@ class Config:
     output_dir: str = str(Path.home() / "Mutagenesis")
     appearance_mode: str = "dark"
     color_theme: str = "blue"
+    translation_table: str = "11"        # DNA→protein genetic-code table
+    residue_color_scheme: str = "classic"  # per-residue scheme for the sequence view
+    alignment_color_scheme: str = "residue"  # scheme for the databank alignment view
 
 class ConfigManager:
     def __init__(self, config_dir: Path | None = None) -> None: ...
@@ -686,6 +705,7 @@ class Variant(_RecordBase, SQLModel, table=True):
     mutations: str = Field(default="", index=True)    # comma-separated, e.g. "N123G, P18A"
     dna: str | None = None
     wt_label: str | None = None                       # -> WildtypeSequence.name
+    project: str | None = Field(default=None, index=True)  # project name (User Input)
 
 class WildtypeSequence(_RecordBase, SQLModel, table=True):
     """A stored wild-type (template) DNA sequence — the reference frame."""
@@ -743,11 +763,13 @@ def get_session(engine: Engine) -> Iterator[Session]:
 | Function | Signature | Notes |
 |---|---|---|
 | `load_databank(engine: Engine) -> dict[str, str]` | | `label → mutation_string`. `select(Variant).order_by(Variant.label)`. |
-| `add_variant(engine: Engine, label: str, mutations: str, dna: str \| None = None, wt_label: str \| None = None) -> Variant` | | Single insert (`session.add` + `commit`). |
-| `update_variant(engine: Engine, label: str, mutations: str \| None = None, dna: str \| None = None) -> None` | | Single update (`modified_at` set). |
+| `add_variant(engine: Engine, label: str, mutations: str, dna: str \| None = None, wt_label: str \| None = None, project: str \| None = None) -> Variant` | | Single insert (`session.add` + `commit`). |
+| `update_variant(engine: Engine, label: str, mutations: str \| None = None, dna: str \| None = None, project: str \| None = None) -> Variant \| None` | | Single update (`modified_at` set); `project` only applied when non-None. |
 | `delete_variants(engine: Engine, labels: list[str]) -> None` | | Batch delete. |
 | `get_variant(engine: Engine, label: str) -> Variant \| None` | | `select(Variant).where(Variant.label == label)`. |
 | `search_variants(engine: Engine, query: str, *, mutation_count: int \| None = None) -> list[Variant]` | | `like()` on label/mutations + optional post-filter on mutation count. |
+| `list_projects(engine: Engine) -> list[tuple[str, int]]` | | `select(Variant.project, Variant.label)` grouped by project with variant counts, sorted by name (unassigned = `""`). |
+| `variants_for_project(engine: Engine, project: str) -> list[Variant]` | | Variants where `project == value` (or NULL/empty when `project == ""`), sorted by label. |
 | `push_undo(engine: Engine, undo_stack: list) -> None` | | Snapshot affected rows onto the in-memory undo stack before a mutation. |
 | `apply_undo(undo_stack: list) -> bool` | | Pop the last snapshot and revert via the ORM. |
 
@@ -908,6 +930,12 @@ def colorblind_safe(scheme: ColorScheme) -> bool:
 | `SvgImageWidget` | A clickable `QWidget` that rasterises an SVG document into a `QPixmap` via Qt's native `QSvgRenderer` (no external rasteriser required). Emits a `clicked` signal on a left-button press and shows a hover highlight — used as a module selector on the selection page. |
 | `ProtocolHtmlView` | Renders the self-contained protocol HTML inside the window (spec §6.2). Backend is a `QWebEngineView` (white page background, `loadFinished` signal) when the platform provides one, and a `QTextBrowser` fallback when the Qt platform is `offscreen` (CI / headless) or the webengine module is unavailable. `set_html(html)` loads the document; `backend` reports which renderer is active; `to_text()` exposes the text (for the offscreen tests). The in-window document is byte-identical to the exported / stored HTML. |
 
+### 6.2a Alignment colour schemes & view (`src/primut/gui/alignment_colors.py`, `src/primut/gui/alignment_view.py`)
+
+**`alignment_colors.py` (pure logic, no Qt):** defines the `AlignmentColorScheme` enum — `RESIDUE` ("Residue (classic)"), `HYDROPHOBIC`, `CVD_SAFE` ("Colourblind-safe"), `CONSERVATION`, `MONOCHROME` — reusing the residue palettes from `residue_colors.py` for the per-residue schemes. `conservation_color(distinct, total)` interpolates a blue→amber gradient by how many distinct residues a column has; `get_alignment_color(residue, scheme, *, distinct, total)` returns the cell colour (conservation ignores the residue), and `alignment_text_color(...)` picks black/white by luminance. Helpers: `all_alignment_schemes()`, `alignment_scheme_display_name()`, `alignment_scheme_is_cvd_safe()`, `parse_alignment_scheme()`.
+
+**`alignment_view.py` (`AlignmentView(QWidget)`):** a very performant Qt 6 alignment grid. The whole coloured grid (header, label column, one cell per residue) is rendered **once** into a `QPixmap` cache and blitted in `paintEvent`; `sizeHint` returns the full grid size so a wrapping `QScrollArea` gives 2-D scrolling. Public API: `set_alignment(rows, scheme, palette)`, `set_scheme(scheme)`, `set_palette(palette)`, `clear_selection()`, `selected_positions()`, `has_selection()`, `num_columns()`, `num_rows()`. Column selection (plain click / Ctrl-⌘ toggle / Shift range from the lowest selected) de-emphasises the rest by filling the grid area with a semi-transparent neutral wash (letters stay visible, hue removed) and re-blitting only the selected columns' strips from the cache plus an accent ring — so a selection is a cheap overlay repaint, not a re-render. Cell labels are always drawn, so nothing relies on colour alone.
+
 ### 6.3 `src/primut/gui/app.py`
 
 **Main application window:**
@@ -924,6 +952,7 @@ class MutagenesisApp(QMainWindow):
     def is_variant_modified(self, variant_id: str) -> bool: ...
     def is_variant_repair(self, variant_id: str) -> bool: ...
     def apply_color_scheme(self, scheme: ColorScheme) -> None: ...  # QPalette + QSS at runtime
+    def apply_alignment_scheme(self, value: str) -> None: ...  # push the alignment colour scheme to the open DatabankPage
     def _run_in_background(self, func: Callable, on_done, on_error, *args, **kwargs) -> None: ...  # QThread
 ```
 
@@ -1026,15 +1055,13 @@ def _run_in_background(self, func: Callable, *args, **kwargs) -> None:
 
 ### 6.4 Settings page (`src/primut/gui/pages/settings_page.py`)
 
-**Colour scheme configuration.** A new page (or dialog) for configuring appearance:
+**Tabbed configuration.** The page is a `QTabWidget` organised into meaningful tabs so each concern has its own place (spec §5A.5):
 
-- Appearance mode: Dark / Light (radio buttons)
-- Colour theme: Default / High Contrast (radio buttons)
-- Colourblind-safe palette: Off / Deuteranopia / Protanopia / Tritanopia / Achromatopsia (radio buttons)
-- "Apply" button (applies the scheme immediately)
-- "Reset to defaults" button
+- **Appearance** — the application colour scheme: colour-scheme combo (Dark / Light / High Contrast / the colourblind-safe palettes) with a live, validated palette preview (six swatches + a validation label). Changing it calls `app.apply_color_scheme(...)` immediately.
+- **Sequence** — the per-residue colour scheme for the sequence view (Classic / Hydrophobicity / Colourblind-safe / Monochrome) and the DNA→protein translation (genetic-code) table.
+- **Alignment** — the colour scheme for the variant alignment view (Residue / Hydrophobicity / Colourblind-safe / Conservation / Monochrome, see `alignment_colors.py`).
 
-The selected scheme is saved to `ConfigManager` on change.
+Every selection is saved to `ConfigManager` on change and applied live (the alignment scheme is pushed to any open alignment via `app.apply_alignment_scheme(...)` → `DatabankPage.apply_alignment_scheme(...)`).
 
 ### 6.5 `src/primut/gui/pages/input_page.py`
 
@@ -1047,6 +1074,7 @@ The selected scheme is saved to `ConfigManager` on change.
 - Mutations per variant text box (one variant per line, comma-separated mutations) with a **New variant** button that appends an empty line; picking mutations in the sequence view appends them to the last (current) line
 - **Auto-commit on sequence change:** fetching, pasting, or uploading a new sequence stores the previous sequence's variants in the databank (labels include the sequence, e.g. `4HHB-01`) and clears all inputs; committing is idempotent (deduped by sequence name + mutation set)
 - **Prefix auto-default:** the variant prefix tracks the PDB code / UniProt accession (PDB preferred) while the user has not manually edited it
+- **Project name field** (new): groups the run's variants in the databank. Defaults to the sequence name (PDB/UniProt) when left blank; `_commit_variants()` tags each stored variant with `project=self._project_name()`.
 - Parameters: Max mutations per step (1 or 2), Variant prefix, Skip databank checkbox, Protocol mode (standard / colony-based)
 - **Saved workflows row** (spec §5): a combo of `workflow_io.list_workflows(...)` names with **Recall** / **Delete** / **Refresh** buttons — recalling populates every input field from the stored payload and re-shows the saved protocol via `app.recall_workflow(name)`
 - Action buttons: Run Complete Workflow, Undo Last Change
@@ -1077,12 +1105,14 @@ def _run_workflow(self) -> None:
 
 ### 6.6 `src/primut/gui/pages/databank_page.py`
 
-**Variant Databank page:**
+**Variant Databank page (project-centric).** Two views, toggled by navigation:
 
-- Scrollable variant list with checkboxes (loaded from the SQLModel databank via `search_variants()`)
-- Search & filter: text search (`like()`, AND/OR), mutation count range
-- Actions: Select All, Deselect All, Delete Selection (`session.delete()`), Undo Delete (in-memory stack), Print Labels, Refresh (`select()`), View Proteins, Add Variants (`session.add()`), Edit Variants (SQLModel update)
-- Modified/repair variant highlighting (border style + badge text, not colour alone — see spec §5A.3)
+1. **Project list (default).** Lists every distinct `variant.project` with its variant count (via `databank_io.list_projects`); unassigned variants group under *(unassigned)*. Each row is a button that opens that project.
+2. **Project detail.** A high-performance **sequence alignment** of the project's variants (`AlignmentView` in a 2-D `QScrollArea`), one row per variant, one column per residue. Rows are built from the shared WT DNA: `core.variant_sequence.wt_protein(dna)` translated once, then each variant's sequence = WT with its mutations applied (`apply_mutations_to_protein`). Cells are coloured by the configured **alignment colour scheme** (`alignment_colors.py`), each cell labelled with its one-letter code.
+   - **Column selection:** click a column (Ctrl/⌘ to add, Shift for a range) — the rest of the alignment is de-emphasised (a semi-transparent neutral wash keeps the letters visible but removes most hue); **Clear selection** restores the full colour; **← All projects** returns to the project list.
+   - **Performance:** the coloured grid is rendered once into a `QPixmap` cache and blitted in `paintEvent`; a selection only repaints the cheap fade/highlight overlay.
+   - **Variant management** for the project: search by label / mutation count, Select/Deselect All, Delete Selection (with undo), Print Labels, Add Variants, Edit Variants; modified/repair highlighting (border + badge, not colour alone — spec §5A.3).
+- `apply_alignment_scheme(scheme)` re-colours the visible alignment (called by `app.apply_alignment_scheme` when the Settings tab changes).
 
 ### 6.7 `src/primut/gui/pages/wt_protein_page.py`
 
