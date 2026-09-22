@@ -702,6 +702,13 @@ def test_workflow_run_saves_and_shows_html(app_instance, qapp, template_dna, tmp
     assert wf.protocol_json is not None
     assert wf.html is not None
 
+    # Each variant of the run was stored in the databank (named by the prefix).
+    from primut.io import databank_io
+
+    bank = databank_io.load_databank(app_instance.engine)
+    assert "3FCR-01" in bank
+    assert set(bank["3FCR-01"].split(",")) == {"K2N", "L3A"}
+
     # The rendered HTML was shown in the main window (Protocol page).
     protocol_page = app_instance._page("ProtocolPage")
     assert app_instance._current_page_name() == "ProtocolPage"
@@ -893,3 +900,131 @@ def test_selection_page_recent_workflows(app_instance, qapp) -> None:
     assert input_page._dna_box.get_content() == "ATGAAATAG"
     protocol_page = app_instance._page("ProtocolPage")
     assert protocol_page._html == html
+
+
+# ----------------------------------------------------------------------
+# Multi-variant input, variant committing, and the PDB/UniProt prefix
+# ----------------------------------------------------------------------
+
+
+def test_new_variant_button_adds_line(app_instance, qapp) -> None:
+    """The New variant button appends an empty line for another variant."""
+    from PySide6.QtWidgets import QPushButton
+
+    ip = app_instance._page("InputPage")
+    ip._mutations_box.set_content("K2N")
+    button = next(b for b in ip.findChildren(QPushButton) if "New variant" in b.text())
+    button.click()
+    qapp.processEvents()
+    # The original variant is kept and a new (empty) line was added.
+    assert ip._mutations_box.toPlainText() == "K2N\n"
+    assert [ln for ln in ip._mutations_box.get_content().splitlines() if ln.strip()] == ["K2N"]
+
+
+def test_mutation_selected_appends_to_current_variant(app_instance, qapp) -> None:
+    """Picking mutations in the sequence view accumulates on the current line."""
+    ip = app_instance._page("InputPage")
+    ip._on_mutation_selected("K2N")
+    ip._on_mutation_selected("L3A")
+    qapp.processEvents()
+    lines = [ln for ln in ip._mutations_box.get_content().splitlines() if ln.strip()]
+    assert lines == ["K2N,L3A"]  # both mutations on the same variant line
+
+
+def test_commit_variants_named_by_sequence(app_instance, qapp, template_dna) -> None:
+    """Committed variants are stored under <sequence-name>-NN and deduplicated."""
+    from primut.io import databank_io
+
+    ip = app_instance._page("InputPage")
+    ip._pdb_edit.setText("4HHB")
+    ip._apply_sequence(template_dna, source="test", new_sequence_name="4HHB", keep_identifiers=True)
+    qapp.processEvents()
+    ip._mutations_box.set_content("K2N\nL3A")
+
+    assert ip._commit_variants() == 2
+    bank = databank_io.load_databank(app_instance.engine)
+    assert "4HHB-01" in bank and "4HHB-02" in bank
+    assert bank["4HHB-01"].split(",")[0] in ("K2N", "L3A")
+
+    # Idempotent: re-committing the same variants stores nothing new.
+    assert ip._commit_variants() == 0
+    assert len(databank_io.load_databank(app_instance.engine)) == 2
+
+
+def test_apply_new_sequence_commits_previous_and_clears(app_instance, qapp, template_dna) -> None:
+    """Loading a different sequence stores the previous variants and clears."""
+    from primut.io import databank_io
+
+    ip = app_instance._page("InputPage")
+    alt_dna = template_dna[:-1] + ("A" if template_dna[-1] != "A" else "T")
+
+    # Sequence A (PDB 4HHB) with two variants.
+    ip._pdb_edit.setText("4HHB")
+    ip._apply_sequence(template_dna, source="A", new_sequence_name="4HHB", keep_identifiers=True)
+    qapp.processEvents()
+    ip._mutations_box.set_content("K2N\nL3A")
+
+    # Fetch sequence B (PDB 1ABC).
+    ip._pdb_edit.setText("1ABC")
+    ip._apply_sequence(alt_dna, source="B", new_sequence_name="1ABC", keep_identifiers=True)
+    qapp.processEvents()
+
+    bank = databank_io.load_databank(app_instance.engine)
+    assert any(label.startswith("4HHB-") for label in bank), "previous variants not stored"
+    # Inputs cleared; the new sequence is loaded and the prefix follows the new PDB.
+    assert ip._mutations_box.get_content() == ""
+    assert ip._last_dna == alt_dna.strip()
+    assert ip._prefix_edit.text().strip() == "1ABC-"
+    assert ip._current_sequence_name == "1ABC"
+
+
+def test_pasting_new_sequence_commits_previous_and_clears(app_instance, qapp, template_dna) -> None:
+    """Pasting a different sequence into the box triggers the rollover."""
+    from primut.io import databank_io
+
+    ip = app_instance._page("InputPage")
+    alt_dna = template_dna[:-1] + ("A" if template_dna[-1] != "A" else "T")
+
+    ip._pdb_edit.setText("4HHB")
+    ip._apply_sequence(template_dna, source="A", new_sequence_name="4HHB", keep_identifiers=True)
+    qapp.processEvents()
+    ip._mutations_box.set_content("K2N,L3A")
+
+    # Simulate a user pasting a new sequence directly into the box.
+    ip._dna_box.set_content(alt_dna)
+    qapp.processEvents()
+
+    bank = databank_io.load_databank(app_instance.engine)
+    assert any(label.startswith("4HHB-") for label in bank), "previous variants not stored"
+    assert ip._mutations_box.get_content() == ""
+    assert ip._last_dna == alt_dna.strip()
+
+
+def test_prefix_defaults_from_pdb_then_uniprot(app_instance, qapp) -> None:
+    """The prefix defaults to the PDB code, falling back to the UniProt ID."""
+    ip = app_instance._page("InputPage")
+    ip._pdb_edit.setText("4hhb")  # lower-case is normalised
+    qapp.processEvents()
+    assert ip._prefix_edit.text().strip() == "4HHB-"
+
+    ip._uniprot_edit.setText("P68871")
+    qapp.processEvents()
+    assert ip._prefix_edit.text().strip() == "4HHB-"  # PDB preferred while set
+
+    ip._pdb_edit.setText("")
+    qapp.processEvents()
+    assert ip._prefix_edit.text().strip() == "P68871-"  # UniProt drives once PDB cleared
+
+
+def test_prefix_manual_edit_not_overridden(app_instance, qapp) -> None:
+    """A user-edited prefix is not clobbered when the identifiers change."""
+    ip = app_instance._page("InputPage")
+    ip._pdb_edit.setText("4HHB")
+    qapp.processEvents()
+    assert ip._prefix_edit.text().strip() == "4HHB-"
+
+    ip._prefix_edit.setText("CUSTOM-")  # manual override
+    qapp.processEvents()
+    ip._pdb_edit.setText("5XYZ")
+    qapp.processEvents()
+    assert ip._prefix_edit.text().strip() == "CUSTOM-"

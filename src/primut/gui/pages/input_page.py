@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -37,6 +40,10 @@ class InputPage(ScrollableFrame):
     primer + protocol workflow.
     """
 
+    #: A pasted sequence shorter than this is treated as manual editing, not a
+    #: sequence rollover (which commits the previous variants and clears).
+    _MIN_SEQUENCE_LEN = 20
+
     def __init__(self, parent: QWidget, app: MutagenesisApp) -> None:
         """
         Create the input page.
@@ -49,6 +56,13 @@ class InputPage(ScrollableFrame):
         self._app = app
         self._status_label = QLabel("Ready.")
         self._status_label.setWordWrap(True)
+        # State for the "commit previous variants when a new sequence arrives"
+        # behaviour and the PDB/UniProt-driven default variant prefix.
+        self._loading_depth = 0  # re-entrancy guard for programmatic box edits
+        self._prefix_depth = 0  # re-entrancy guard for programmatic prefix edits
+        self._last_dna = ""  # the WT sequence currently represented in the box
+        self._current_sequence_name: str | None = None  # name of that sequence
+        self._prefix_source: str | None = None  # "pdb" | "uniprot" | None (manual)
         self._build()
 
     def _build(self) -> None:
@@ -71,6 +85,8 @@ class InputPage(ScrollableFrame):
         layout.addWidget(seq_label, alignment=Qt.AlignmentFlag.AlignLeft)
         self._dna_box = PlaceholderTextEdit(placeholder=">wt\nATGCGT…  (or paste raw DNA/RNA/protein)")
         self._dna_box.setFixedHeight(round(150 * s))
+        # A pasted/replaced sequence commits the previous variants and clears.
+        self._dna_box.textChanged.connect(self._on_dna_text_changed)
         layout.addWidget(self._dna_box)
 
         # Sequence source controls: upload file + PDB / UniProt retrieval.
@@ -91,6 +107,7 @@ class InputPage(ScrollableFrame):
         self._pdb_edit = QLineEdit()
         self._pdb_edit.setPlaceholderText("e.g. 4HHB")
         self._pdb_edit.setFixedWidth(round(90 * s))
+        self._pdb_edit.textChanged.connect(self._on_identifier_changed)
         source_layout.addWidget(self._pdb_edit)
 
         uniprot_label = QLabel("UniProt")
@@ -99,6 +116,7 @@ class InputPage(ScrollableFrame):
         self._uniprot_edit = QLineEdit()
         self._uniprot_edit.setPlaceholderText("e.g. P68871")
         self._uniprot_edit.setFixedWidth(round(90 * s))
+        self._uniprot_edit.textChanged.connect(self._on_identifier_changed)
         source_layout.addWidget(self._uniprot_edit)
 
         fetch_btn = QPushButton("Fetch")
@@ -117,10 +135,20 @@ class InputPage(ScrollableFrame):
         self._sequence_view.hide()
         layout.addWidget(self._sequence_view)
 
-        # Mutations
+        # Mutations: one variant per line, comma-separated within a variant.
+        mut_header = QWidget()
+        mut_header_layout = QHBoxLayout(mut_header)
+        mut_header_layout.setContentsMargins(0, 0, 0, 0)
         mut_label = QLabel("Target mutations (one variant per line, comma-separated within a variant)")
         mut_label.setStyleSheet(f"color: {palette.fg};")
-        layout.addWidget(mut_label, alignment=Qt.AlignmentFlag.AlignLeft)
+        mut_header_layout.addWidget(mut_label)
+        mut_header_layout.addStretch(1)
+        new_variant_btn = QPushButton("＋ New variant")
+        new_variant_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        new_variant_btn.setToolTip("Add a new (empty) variant line for another set of mutations")
+        new_variant_btn.clicked.connect(self._add_variant_line)
+        mut_header_layout.addWidget(new_variant_btn)
+        layout.addWidget(mut_header)
         self._mutations_box = PlaceholderTextEdit(placeholder="N123G,L58A\nK2N")
         self._mutations_box.setFixedHeight(round(120 * s))
         layout.addWidget(self._mutations_box)
@@ -134,7 +162,8 @@ class InputPage(ScrollableFrame):
 
         grid.addWidget(QLabel("Variant prefix"), 0, 0)
         self._prefix_edit = QLineEdit()
-        self._prefix_edit.setPlaceholderText("e.g. 3FCR-4M-")
+        self._prefix_edit.setPlaceholderText("defaults to the PDB code / UniProt ID")
+        self._prefix_edit.textChanged.connect(self._on_prefix_edited)
         grid.addWidget(self._prefix_edit, 0, 1)
 
         grid.addWidget(QLabel("Max mutations per step"), 1, 0)
@@ -249,15 +278,24 @@ class InputPage(ScrollableFrame):
                 return max(sequences, key=len)
             return fetch_uniprot_sequence(accession)
 
+        name = pdb_code or accession
         self._app._run_in_background(
             _work,
-            lambda seq: self._apply_sequence(str(seq), source=f"{pdb_code or accession}"),
+            lambda seq: self._apply_sequence(str(seq), source=f"{name}", new_sequence_name=name, keep_identifiers=True),
             lambda exc: self._status_label.setText(f"Fetch failed: {exc}"),
         )
 
-    def _apply_sequence(self, raw: str, source: str) -> None:
+    def _apply_sequence(
+        self, raw: str, source: str, new_sequence_name: str | None = None, keep_identifiers: bool = False
+    ) -> None:
         """
-        Load a raw sequence into the box, auto-converting DNA/RNA to protein.
+        Load a raw sequence, rolling over from any previously loaded one.
+
+        If a different sequence is already loaded, its variants are first stored
+        in the databank (named to include that sequence) and the inputs are
+        cleared. The new sequence is then loaded, auto-converting DNA/RNA to
+        protein, and the variant prefix is defaulted to the PDB code / UniProt ID
+        when available.
 
         The sequence type is detected:
 
@@ -270,6 +308,10 @@ class InputPage(ScrollableFrame):
 
         :param raw: the raw sequence text (may include a FASTA header / whitespace).
         :param source: a short label describing where the sequence came from.
+        :param new_sequence_name: the name to associate with the loaded sequence
+            (e.g. the fetched PDB code or UniProt accession), or ``None``.
+        :param keep_identifiers: when ``True`` (a fetch), the PDB/UniProt fields
+            are kept because they identify the sequence just loaded.
         """
         from primut.core.sequence import (
             NUCLEOTIDE_ALPHABET,
@@ -290,26 +332,83 @@ class InputPage(ScrollableFrame):
                 # Translate with the configured table to confirm it is valid and
                 # to display the protein the user will work with.
                 protein = translate_dna_to_protein(raw, table=table)
-                self._dna_box.set_content(dna)
-                self._status_label.setText(
-                    f"Loaded DNA from {source}: {len(dna)} bp → protein {len(protein)} aa "
-                    f"(table {table}). First 10 aa: {protein[:10]}"
-                )
+                stored, old_name = self._commit_and_clear_if_changed(dna, keep_identifiers=keep_identifiers)
+                with self._suppress_loading():
+                    self._dna_box.set_content(dna)
+                self._last_dna = dna
+                self._current_sequence_name = new_sequence_name
                 # Mutations are protein-coordinate, so show the translated protein.
                 self._show_sequence_view(protein, is_protein=True)
+                self._maybe_set_default_prefix()
+                self._status_label.setText(
+                    self._rollover_note(stored, old_name)
+                    + f"Loaded DNA from {source}: {len(dna)} bp → protein {len(protein)} aa "
+                    f"(table {table}). First 10 aa: {protein[:10]}"
+                )
             elif seq_type == "protein":
                 cleaned = sanitize_sequence(raw, alphabet="".join(sorted(PROTEIN_ALPHABET)))
-                self._dna_box.set_content(cleaned)
-                self._status_label.setText(
-                    f"Loaded protein from {source}: {len(cleaned)} aa (note: the workflow needs a DNA template)."
-                )
+                stored, old_name = self._commit_and_clear_if_changed(cleaned, keep_identifiers=keep_identifiers)
+                with self._suppress_loading():
+                    self._dna_box.set_content(cleaned)
+                self._last_dna = cleaned
+                self._current_sequence_name = new_sequence_name
                 self._show_sequence_view(cleaned, is_protein=True)
+                self._maybe_set_default_prefix()
+                self._status_label.setText(
+                    self._rollover_note(stored, old_name) + f"Loaded protein from {source}: {len(cleaned)} aa "
+                    f"(note: the workflow needs a DNA template)."
+                )
             else:
-                self._dna_box.set_content(raw.strip())
-                self._status_label.setText(f"Loaded sequence from {source} (type could not be detected).")
-                self._show_sequence_view(raw.strip(), is_protein=False)
+                stripped = raw.strip()
+                stored, old_name = self._commit_and_clear_if_changed(stripped, keep_identifiers=keep_identifiers)
+                with self._suppress_loading():
+                    self._dna_box.set_content(stripped)
+                self._last_dna = stripped
+                self._current_sequence_name = new_sequence_name
+                self._show_sequence_view(stripped, is_protein=False)
+                self._maybe_set_default_prefix()
+                self._status_label.setText(
+                    self._rollover_note(stored, old_name)
+                    + f"Loaded sequence from {source} (type could not be detected)."
+                )
         except Exception as exc:
             self._status_label.setText(f"Could not load sequence from {source}: {exc}")
+
+    def _commit_and_clear_if_changed(self, new_sequence: str, keep_identifiers: bool = False) -> tuple[int, str | None]:
+        """
+        Commit + clear when the new sequence differs from the one currently loaded.
+
+        :param new_sequence: the sanitised sequence about to be loaded.
+        :param keep_identifiers: pass through to :meth:`_commit_and_clear`.
+        :return: ``(count, old_name)`` as from :meth:`_commit_and_clear`.
+        """
+        if self._last_dna and new_sequence != self._last_dna:
+            return self._commit_and_clear(keep_identifiers=keep_identifiers)
+        return 0, None
+
+    @staticmethod
+    def _rollover_note(stored: int, old_name: str | None) -> str:
+        """Return the status prefix describing a committed previous sequence."""
+        if stored:
+            return f"Stored {stored} variant(s) for {old_name} in the databank; inputs cleared. "
+        return ""
+
+    @contextmanager
+    def _suppress_loading(self) -> Iterator[None]:
+        """Temporarily ignore DNA-box change signals during programmatic edits."""
+        self._loading_depth += 1
+        try:
+            yield
+        finally:
+            self._loading_depth -= 1
+
+    def _maybe_set_default_prefix(self) -> None:
+        """Default the variant prefix to the PDB code / UniProt ID if it is empty."""
+        if self._prefix_edit.text().strip():
+            return
+        default = self._default_prefix()
+        if default:
+            self._set_prefix(default, "pdb" if self._sanitize_name(self._pdb_edit.text()) else "uniprot")
 
     def _show_sequence_view(self, sequence: str, is_protein: bool) -> None:
         """
@@ -328,16 +427,232 @@ class InputPage(ScrollableFrame):
 
     def _on_mutation_selected(self, mutation: str) -> None:
         """
-        Append a mutation picked in the sequence view to the mutations box.
+        Add a mutation picked in the sequence view to the current variant.
+
+        The mutation is appended (comma-separated) to the last non-empty line —
+        i.e. the variant currently being built — so several mutations accumulate
+        on one line. A new line is only started when the box is empty or the last
+        line is blank.
 
         :param mutation: the mutation string (e.g. ``"A123B"``).
         """
-        existing = self._mutations_box.get_content().strip()
-        if existing:
-            self._mutations_box.set_content(existing + "\n" + mutation)
+        lines = self._variant_lines()
+        if lines:
+            lines[-1] = f"{lines[-1]},{mutation}"
+            self._mutations_box.set_content("\n".join(lines))
+            self._status_label.setText(f"Added mutation {mutation} to variant {len(lines)}.")
         else:
             self._mutations_box.set_content(mutation)
-        self._status_label.setText(f"Added mutation {mutation}.")
+            self._status_label.setText(f"Added mutation {mutation}.")
+
+    def _variant_lines(self) -> list[str]:
+        """
+        Return the non-blank variant lines of the mutations box (rstripped).
+
+        :return: list of variant lines, each holding comma-separated mutations.
+        """
+        content = self._mutations_box.get_content()
+        lines = [line.rstrip() for line in content.splitlines()] if content else []
+        while lines and not lines[-1]:
+            lines.pop()
+        return lines
+
+    def _add_variant_line(self) -> None:
+        """Add a new (empty) variant line and place the cursor on it."""
+        lines = self._variant_lines()
+        lines.append("")
+        self._mutations_box.set_content("\n".join(lines))
+        self._mutations_box.moveCursor(QTextCursor.MoveOperation.End)
+        self._mutations_box.setFocus()
+        self._status_label.setText("Added a new variant line — enter its mutations (comma-separated).")
+
+    # ------------------------------------------------------------------
+    # Sequence identity, default prefix, and variant committing
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _sanitize_name(name: str) -> str:
+        """
+        Reduce a name to ``[A-Z0-9_]`` for use in a variant label.
+
+        :param name: the raw name (PDB code, UniProt accession, or prefix).
+        :return: the sanitized name, upper-cased.
+        """
+        return "".join(ch for ch in name.upper() if ch.isalnum() or ch == "_").strip()
+
+    def _sequence_name(self) -> str:
+        """
+        Return the canonical name of the currently loaded sequence.
+
+        Used to name committed variants so the label includes the sequence.
+
+        :return: the sequence name (PDB/UniProt if known, else the prefix, else ``"WT"``).
+        """
+        if self._current_sequence_name:
+            return self._sanitize_name(self._current_sequence_name)
+        prefix = self._prefix_edit.text().strip().rstrip("-").strip()
+        if prefix:
+            return self._sanitize_name(prefix)
+        pdb = self._pdb_edit.text().strip()
+        if pdb:
+            return self._sanitize_name(pdb)
+        acc = self._uniprot_edit.text().strip()
+        if acc:
+            return self._sanitize_name(acc)
+        return "WT"
+
+    def _default_prefix(self) -> str:
+        """
+        Return the default variant prefix from the entered PDB code / UniProt ID.
+
+        :return: ``"<PDB>-"`` or ``"<UniProt>-"`` (PDB preferred), or ``""`` if neither.
+        """
+        pdb = self._sanitize_name(self._pdb_edit.text())
+        if pdb:
+            return f"{pdb}-"
+        acc = self._sanitize_name(self._uniprot_edit.text())
+        if acc:
+            return f"{acc}-"
+        return ""
+
+    def _set_prefix(self, text: str, source: str | None) -> None:
+        """
+        Set the variant prefix programmatically (without tripping the edit hook).
+
+        :param text: the prefix text.
+        :param source: ``"pdb"``, ``"uniprot"``, or ``None`` for a manual value.
+        """
+        self._prefix_depth += 1
+        try:
+            self._prefix_edit.setText(text)
+        finally:
+            self._prefix_depth -= 1
+        self._prefix_source = source
+
+    def _on_prefix_edited(self) -> None:
+        """Mark the prefix as user-edited so identifier changes stop overriding it."""
+        if self._prefix_depth:
+            return
+        self._prefix_source = None
+
+    def _on_identifier_changed(self) -> None:
+        """Keep the prefix in sync with the PDB code / UniProt ID while following."""
+        pdb = self._sanitize_name(self._pdb_edit.text())
+        acc = self._sanitize_name(self._uniprot_edit.text())
+        desired = f"{pdb}-" if pdb else (f"{acc}-" if acc else "")
+        if desired:
+            following = self._prefix_source in ("pdb", "uniprot")
+            if following or not self._prefix_edit.text().strip():
+                self._set_prefix(desired, "pdb" if pdb else "uniprot")
+        elif self._prefix_source in ("pdb", "uniprot"):
+            # The identifier was cleared; stop following (leave the text as-is).
+            self._prefix_source = None
+
+    def _commit_variants(self) -> int:
+        """
+        Store each variant line in the databank, named to include the sequence.
+
+        Labels are ``<sequence-name>-<NN>``. A variant whose mutation set is
+        already recorded under this sequence name is skipped (idempotent), so the
+        method can safely be called both after a run and when the sequence changes.
+
+        :return: the number of variants newly stored.
+        """
+        from primut.io import databank_io
+
+        lines = [line for line in (ln.strip() for ln in self._mutations_box.get_content().splitlines()) if line]
+        if not lines or not self._last_dna:
+            return 0
+        engine = self._app.engine
+        name = self._sequence_name()
+        prefix = f"{name}-"
+        dna = self._last_dna
+        existing = databank_io.load_databank(engine)
+        seq_labels = [label for label in existing if label.startswith(prefix)]
+        next_num = (
+            max((int(label[len(prefix) :]) for label in seq_labels if label[len(prefix) :].isdigit()), default=0) + 1
+        )
+        recorded = {frozenset(existing[label].split(",")) for label in seq_labels}
+        committed = 0
+        for line in lines:
+            mutations = [m.strip() for m in line.split(",") if m.strip()]
+            key = frozenset(mutations)
+            if not mutations or key in recorded:
+                continue
+            label = f"{prefix}{next_num:02d}"
+            while label in existing:
+                next_num += 1
+                label = f"{prefix}{next_num:02d}"
+            databank_io.add_variant(engine, label, ",".join(mutations), dna=dna, wt_label=name)
+            existing[label] = ",".join(mutations)
+            recorded.add(key)
+            next_num += 1
+            committed += 1
+        return committed
+
+    def _clear_inputs(self, keep_identifiers: bool = False) -> None:
+        """
+        Clear the sequence/variant inputs (programmatic; signals suppressed).
+
+        :param keep_identifiers: when ``True`` (a fetch), the PDB/UniProt fields
+            are kept because they identify the sequence just loaded.
+        """
+        self._loading_depth += 1
+        self._prefix_depth += 1
+        try:
+            self._dna_box.set_content("")
+            self._mutations_box.set_content("")
+            self._prefix_edit.setText("")
+            if not keep_identifiers:
+                self._pdb_edit.setText("")
+                self._uniprot_edit.setText("")
+            self._max_muts_spin.setValue(1)
+            self._mode_combo.setCurrentIndex(0)
+            self._skip_databank_check.setChecked(False)
+        finally:
+            self._loading_depth -= 1
+            self._prefix_depth -= 1
+        self._last_dna = ""
+        self._current_sequence_name = None
+        self._prefix_source = None
+        self._sequence_view.set_sequence("", is_protein=False)
+        self._sequence_view.hide()
+
+    def _on_dna_text_changed(self) -> None:
+        """
+        Detect a manually pasted / replaced sequence and roll over to it.
+
+        When the box changes to a *substantial* sequence that differs from the
+        one currently loaded (and the change was not programmatic), the previous
+        variants are committed to the databank and the inputs are cleared before
+        the new sequence is processed. Short edits (typing a few bases) are
+        ignored so character-by-character entry does not trigger a rollover.
+
+        :return: None.
+        """
+        if self._loading_depth:
+            return
+        new_content = self._dna_box.get_content()
+        if new_content and len(new_content) >= self._MIN_SEQUENCE_LEN and new_content != self._last_dna:
+            # A (new) sequence was pasted / typed over the previous one.
+            self._apply_sequence(new_content, source="paste")
+        else:
+            self._last_dna = new_content
+
+    def _commit_and_clear(self, keep_identifiers: bool = False) -> tuple[int, str | None]:
+        """
+        Commit the current variants for the loaded sequence and clear the inputs.
+
+        :param keep_identifiers: pass through to :meth:`_clear_inputs`.
+        :return: ``(count, old_name)`` — the number of variants committed and the
+            name they were stored under (``None`` when nothing was committed).
+        """
+        if not self._last_dna:
+            return 0, None
+        old_name = self._sequence_name()
+        committed = self._commit_variants()
+        self._clear_inputs(keep_identifiers=keep_identifiers)
+        return committed, (old_name if committed else None)
 
     def _run_workflow(self) -> None:
         """Run the complete primer + protocol workflow (delegates to core)."""
@@ -497,6 +812,9 @@ class InputPage(ScrollableFrame):
         except Exception as exc:
             self._status_label.setText(f"Workflow complete, but saving to the database failed: {exc}")
 
+        # Update the databank entry for each variant of this run (idempotent).
+        variants_stored = self._commit_variants()
+
         # Show the rendered HTML protocol in the main window.
         protocol_page = self._protocol_page()
         if protocol_page is not None:
@@ -507,8 +825,10 @@ class InputPage(ScrollableFrame):
         if primer_page is not None:
             primer_page._refresh()
         self._refresh_workflows()
+        variant_note = f" {variants_stored} new variant(s) stored in the databank." if variants_stored else ""
         self._status_label.setText(
-            f"Workflow complete — saved as {name!r}. Protocol shown below; files in {out_dir} (e.g. {HTML_FILENAME})."
+            f"Workflow complete — saved as {name!r}.{variant_note} "
+            f"Protocol shown below; files in {out_dir} (e.g. {HTML_FILENAME})."
         )
 
     def _refresh_workflows(self) -> None:
@@ -550,6 +870,10 @@ class InputPage(ScrollableFrame):
             self._pdb_edit.setText(payload["pdb_code"])
         if payload.get("uniprot_accession"):
             self._uniprot_edit.setText(payload["uniprot_accession"])
+        # Track the recalled sequence so a later change commits under its name.
+        if payload.get("dna"):
+            self._last_dna = self._dna_box.get_content()
+            self._current_sequence_name = payload.get("pdb_code") or payload.get("uniprot_accession")
 
     def _recall_workflow(self) -> None:
         """Restore the selected saved workflow's inputs and show its protocol."""

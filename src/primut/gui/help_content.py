@@ -70,12 +70,21 @@ using the genetic-code table chosen in
 <p>A coloured <b>sequence view</b> appears once the sequence is loaded. Each
 amino acid / base is a clickable box; hover for its name and position, and
 <b>click a box</b> to pick a new residue from a drop-down menu &mdash; the
-resulting mutation is added to the list below.</p>
+resulting mutation is added to the current variant.</p>
 <h2>Target mutations</h2>
 <p>One variant per line, comma-separated within a variant, e.g.
-<code>N123G,L58A</code>. Use the
+<code>N123G,L58A</code>. Picking mutations in the sequence view appends them to
+the last (current) line; press <b>New variant</b> to start a line for another
+variant. Use the
 <a href="primut://MutationExtractorPage">Mutation Extractor</a> to pull these out
 of a document automatically.</p>
+<p>The <b>Variant prefix</b> defaults to the entered <b>PDB code</b> or
+<b>UniProt</b> ID (PDB preferred); edit it to override. When you <b>fetch or
+paste a new sequence</b>, the variants for the previous sequence are stored in
+the
+<a href="primut://DatabankPage">Variant Databank</a> &mdash; labelled to include
+that sequence, e.g. <code>4HHB-01</code> &mdash; and all inputs are cleared for
+the new sequence.</p>
 <h2>Run</h2>
 <p><b>Run Complete Workflow</b> designs the primers (see
 <a href="primut://PrimerPage">Primer</a>) and generates the protocol (see
