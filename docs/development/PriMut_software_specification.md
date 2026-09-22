@@ -379,7 +379,7 @@ After a run (or a recall), the rendered HTML protocol is shown **directly in the
 - **HTML view** renders the self-contained document with a `QWebEngineView` (Chromium) where the platform provides one, so the document looks exactly as it does in a browser. On the headless `offscreen` Qt platform (CI, servers) it transparently falls back to a `QTextBrowser`, which renders the content without CSS classes — the text content is identical, which is what the headless test-suite asserts on.
 - **Text view** shows a plain-text summary of the protocol (build order, per-step reactions, primer usage).
 
-The in-window HTML is the *same string* that is written to `mutagenesis_protocol.html` and stored on the `Workflow` row, so the on-screen document, the exported file, and the recalled protocol can never disagree. **Open HTML in browser** opens the exported file in the default browser (for printing to PDF); it targets the output directory of the most recent run.
+The in-window HTML is the *same string* that is written to `mutagenesis_protocol.html` and stored on the `Workflow` row, so the on-screen document, the exported file, and the recalled protocol can never disagree. **Open HTML in browser** opens the exported file in the default browser (for printing to PDF); it targets the output directory of the most recent run. An **Export to PDF** button (with a PDF-file icon) renders the in-window protocol directly to `mutagenesis_protocol.pdf` in the current output directory via the pure-standard-library PDF writer, so a print-ready PDF is available without a browser round-trip.
 
 ---
 

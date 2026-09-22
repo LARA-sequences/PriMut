@@ -1143,6 +1143,7 @@ def _run_workflow(self) -> None:
 - **In-window HTML view** (spec §6.2): a `QStackedWidget` switches between the plain-text summary (`PlaceholderTextEdit`) and a `ProtocolHtmlView` showing the rendered self-contained HTML document — same string as the exported file and the one stored on the `Workflow` row. Checkable **HTML view / Text view** toggle buttons select the pane.
 - `show_protocol_html(html, protocol)` (public): stores the HTML, switches to the HTML view, loads it into `ProtocolHtmlView`, and re-renders the text summary when a `Protocol` is supplied. Called by the Input page after a run and by `app.recall_workflow()` after a recall.
 - **Open HTML in browser**: opens `<app.output_dir>/mutagenesis_protocol.html` (the most recent run's export directory) in the default browser for printing to PDF.
+- **Export to PDF** (button with a PDF-file icon): renders the in-window `Protocol` with the pure-stdlib PDF writer (`protocol_pdf.render_pdf`) and writes `<app.output_dir>/mutagenesis_protocol.pdf`; reports the path via `app.status(...)`. A no-op (with a status message) when no protocol is loaded.
 
 ### 6.10 `src/primut/gui/pages/primer_page.py`
 
