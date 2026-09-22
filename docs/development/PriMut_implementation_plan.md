@@ -1044,7 +1044,9 @@ The selected scheme is saved to `ConfigManager` on change.
 - DNA sequence text box (with placeholder)
 - Sequence management: Save Sequence, Load/Manage Sequences, Undo Sequence Changes
 - **Provenance fields:** PDB code + UniProt accession, with **Fetch** (retrieves the template via Bio.Entrez/Bio.PDB and records the identifiers with the run)
-- Mutations per variant text box (one variant per line, comma-separated mutations)
+- Mutations per variant text box (one variant per line, comma-separated mutations) with a **New variant** button that appends an empty line; picking mutations in the sequence view appends them to the last (current) line
+- **Auto-commit on sequence change:** fetching, pasting, or uploading a new sequence stores the previous sequence's variants in the databank (labels include the sequence, e.g. `4HHB-01`) and clears all inputs; committing is idempotent (deduped by sequence name + mutation set)
+- **Prefix auto-default:** the variant prefix tracks the PDB code / UniProt accession (PDB preferred) while the user has not manually edited it
 - Parameters: Max mutations per step (1 or 2), Variant prefix, Skip databank checkbox, Protocol mode (standard / colony-based)
 - **Saved workflows row** (spec §5): a combo of `workflow_io.list_workflows(...)` names with **Recall** / **Delete** / **Refresh** buttons — recalling populates every input field from the stored payload and re-shows the saved protocol via `app.recall_workflow(name)`
 - Action buttons: Run Complete Workflow, Undo Last Change
@@ -1068,9 +1070,10 @@ def _run_workflow(self) -> None:
 **On run completion (`_on_workflow_done`, GUI thread):**
 
 1. **Persist the workflow** — `workflow_io.save_workflow` upserts a `Workflow` row auto-named `<prefix> <YYYYmmdd-HHMMSS>` (uniquified), carrying the sequence, PDB/UniProt provenance, mutations, parameters, `protocol_json`, and the rendered `html`. A DB failure only changes the status note — the run itself succeeded.
-2. **Show the protocol in-window** — `ProtocolPage.show_protocol_html(html, protocol)` and switch to the Protocol page (spec §6.2).
-3. **Write `primer_sets.json`** into the output directory and point `app.output_dir` at it, so the Primer page lists this run's sets and "Open HTML in browser" finds the exported file; the Primer page is refreshed.
-4. Status: "Workflow complete — saved as '…'. Protocol shown below; files in …".
+2. **Store each variant in the databank** — `_commit_variants()` upserts the run's variants (labels include the sequence, e.g. `4HHB-01`); idempotent, so a prior sequence-change commit is not duplicated.
+3. **Show the protocol in-window** — `ProtocolPage.show_protocol_html(html, protocol)` and switch to the Protocol page (spec §6.2).
+4. **Write `primer_sets.json`** into the output directory and point `app.output_dir` at it, so the Primer page lists this run's sets and "Open HTML in browser" finds the exported file; the Primer page is refreshed.
+5. Status: "Workflow complete — saved as '…'. N new variant(s) stored in the databank. Protocol shown below; files in …".
 
 ### 6.6 `src/primut/gui/pages/databank_page.py`
 

@@ -46,8 +46,10 @@ PriMut expects three inputs to begin a mutagenesis project:
 | Input | Description |
 |---|---|
 | **DNA template sequence** | Full coding sequence **including the stop codon**, plus flanking regions of exactly **30 bp** upstream and downstream of the CDS. |
-| **Target variant list** | Variants notated in single-letter mutation format (e.g. `N123G, P18A, L58A`). Alternatively, protein sequences in a FASTA file — mutations are extracted automatically via pairwise Needleman–Wunsch alignment against the template. |
-| **User-defined label** | A short identifier prefix used to generate unique construct IDs (e.g. `3FCR-4M-001`) across the protocol and databank. |
+| **Target variant list** | One variant per line, mutations within a variant comma-separated in single-letter format (e.g. `N123G, P18A` on one line, `L58A` on the next). Mutations picked in the sequence view append to the current (last) line; a **New variant** control starts a line for another variant. Alternatively, protein sequences in a FASTA file — mutations are extracted automatically via pairwise Needleman–Wunsch alignment against the template. |
+| **User-defined label** | A short identifier prefix used to generate unique construct IDs (e.g. `3FCR-4M-001`) across the protocol and databank. **Defaults to the entered PDB code or UniProt accession** (PDB preferred, e.g. `4HHB-`) and is not overridden once the user edits it. |
+
+**Multiple variants & automatic databank commit.** The target list supports any number of variants (one per line). The variant prefix is kept in sync with the PDB code / UniProt accession as they are entered (PDB preferred), and a manual prefix edit takes precedence. When the user **fetches, pastes, or uploads a new sequence**, PriMut first stores the variants for the *previous* sequence in the variant databank (§5), labelling each to include that sequence (e.g. `4HHB-01`, `4HHB-02`), and then clears the inputs for the new sequence. Committing is idempotent: a variant whose mutation set is already recorded under the same sequence name is not re-added, so running the workflow and changing sequence never duplicate entries.
 
 ### 2.2 Template validation
 Before primer design begins, the software performs the following checks:
