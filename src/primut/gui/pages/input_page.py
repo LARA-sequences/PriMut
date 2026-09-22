@@ -160,30 +160,35 @@ class InputPage(ScrollableFrame):
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
 
-        grid.addWidget(QLabel("Variant prefix"), 0, 0)
+        grid.addWidget(QLabel("Project name"), 0, 0)
+        self._project_edit = QLineEdit()
+        self._project_edit.setPlaceholderText("groups variants in the databank (e.g. 4HHB)")
+        grid.addWidget(self._project_edit, 0, 1)
+
+        grid.addWidget(QLabel("Variant prefix"), 1, 0)
         self._prefix_edit = QLineEdit()
         self._prefix_edit.setPlaceholderText("defaults to the PDB code / UniProt ID")
         self._prefix_edit.textChanged.connect(self._on_prefix_edited)
-        grid.addWidget(self._prefix_edit, 0, 1)
+        grid.addWidget(self._prefix_edit, 1, 1)
 
-        grid.addWidget(QLabel("Max mutations per step"), 1, 0)
+        grid.addWidget(QLabel("Max mutations per step"), 2, 0)
         self._max_muts_spin = QSpinBox()
         self._max_muts_spin.setRange(1, 2)
         self._max_muts_spin.setValue(1)
-        grid.addWidget(self._max_muts_spin, 1, 1)
+        grid.addWidget(self._max_muts_spin, 2, 1)
 
-        grid.addWidget(QLabel("Protocol mode"), 2, 0)
+        grid.addWidget(QLabel("Protocol mode"), 3, 0)
         self._mode_combo = QComboBox()
         self._mode_combo.addItems(["standard", "colony_based"])
-        grid.addWidget(self._mode_combo, 2, 1)
+        grid.addWidget(self._mode_combo, 3, 1)
 
-        grid.addWidget(QLabel("Output directory"), 3, 0)
+        grid.addWidget(QLabel("Output directory"), 4, 0)
         self._output_edit = QLineEdit()
         self._output_edit.setPlaceholderText(".")
-        grid.addWidget(self._output_edit, 3, 1)
+        grid.addWidget(self._output_edit, 4, 1)
 
         self._skip_databank_check = QCheckBox("Skip variant databank (build from WT)")
-        grid.addWidget(self._skip_databank_check, 4, 0, 1, 2)
+        grid.addWidget(self._skip_databank_check, 5, 0, 1, 2)
         layout.addWidget(params)
 
         # Saved workflows: recall a previously-run workflow (inputs + protocol).
@@ -403,12 +408,12 @@ class InputPage(ScrollableFrame):
             self._loading_depth -= 1
 
     def _maybe_set_default_prefix(self) -> None:
-        """Default the variant prefix to the PDB code / UniProt ID if it is empty."""
-        if self._prefix_edit.text().strip():
-            return
-        default = self._default_prefix()
-        if default:
-            self._set_prefix(default, "pdb" if self._sanitize_name(self._pdb_edit.text()) else "uniprot")
+        """Default the variant prefix (and Project name) once a sequence is loaded."""
+        if not self._prefix_edit.text().strip():
+            default = self._default_prefix()
+            if default:
+                self._set_prefix(default, "pdb" if self._sanitize_name(self._pdb_edit.text()) else "uniprot")
+        self._maybe_set_project_name()
 
     def _show_sequence_view(self, sequence: str, is_protein: bool) -> None:
         """
@@ -501,6 +506,26 @@ class InputPage(ScrollableFrame):
             return self._sanitize_name(acc)
         return "WT"
 
+    def _project_name(self) -> str:
+        """
+        Return the project name to tag committed variants with.
+
+        Uses the Project name field when it is filled in, otherwise falls back
+        to the sequence name so variants are still grouped sensibly.
+
+        :return: the project name (non-empty).
+        """
+        name = self._project_edit.text().strip()
+        if name:
+            return name
+        return self._sequence_name()
+
+    def _maybe_set_project_name(self) -> None:
+        """Default the Project name field to the sequence name if it is empty."""
+        if self._project_edit.text().strip():
+            return
+        self._project_edit.setText(self._sequence_name())
+
     def _default_prefix(self) -> str:
         """
         Return the default variant prefix from the entered PDB code / UniProt ID.
@@ -583,7 +608,9 @@ class InputPage(ScrollableFrame):
             while label in existing:
                 next_num += 1
                 label = f"{prefix}{next_num:02d}"
-            databank_io.add_variant(engine, label, ",".join(mutations), dna=dna, wt_label=name)
+            databank_io.add_variant(
+                engine, label, ",".join(mutations), dna=dna, wt_label=name, project=self._project_name()
+            )
             existing[label] = ",".join(mutations)
             recorded.add(key)
             next_num += 1
@@ -602,6 +629,7 @@ class InputPage(ScrollableFrame):
         try:
             self._dna_box.set_content("")
             self._mutations_box.set_content("")
+            self._project_edit.setText("")
             self._prefix_edit.setText("")
             if not keep_identifiers:
                 self._pdb_edit.setText("")

@@ -56,6 +56,8 @@ class Variant(_RecordBase, table=True):
     mutations: str = Field(default="", index=True)
     dna: str | None = Field(default=None)
     wt_label: str | None = Field(default=None)
+    #: The project this variant belongs to (entered on the User Input page).
+    project: str | None = Field(default=None, index=True)
 
 
 class WildtypeSequence(_RecordBase, table=True):
@@ -97,6 +99,7 @@ _MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("pdb_code", "VARCHAR"),
         ("uniprot_accession", "VARCHAR"),
     ),
+    "Variant": (("project", "VARCHAR"),),
 }
 
 

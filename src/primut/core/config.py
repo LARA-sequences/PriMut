@@ -32,6 +32,8 @@ class Config:
     translation_table: int = 11
     # Per-residue colour scheme for the sequence view (see residue_colors.py).
     residue_color_scheme: str = "classic"
+    # Colour scheme for the variant alignment view (see alignment_colors.py).
+    alignment_color_scheme: str = "residue"
 
 
 def _default_config_dir() -> Path:

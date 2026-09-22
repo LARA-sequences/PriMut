@@ -68,7 +68,12 @@ def _mutation_count(mutations: str) -> int:
 
 
 def add_variant(
-    engine: Engine, label: str, mutations: str, dna: str | None = None, wt_label: str | None = None
+    engine: Engine,
+    label: str,
+    mutations: str,
+    dna: str | None = None,
+    wt_label: str | None = None,
+    project: str | None = None,
 ) -> Variant:
     """
     Insert a new variant into the databank.
@@ -78,10 +83,11 @@ def add_variant(
     :param mutations: comma-joined mutation string.
     :param dna: optional DNA sequence.
     :param wt_label: optional label of the parent WT sequence.
+    :param project: optional project name this variant belongs to.
     :return: the new :class:`Variant`.
     """
     with get_session(engine) as session:
-        variant = Variant(label=label, mutations=mutations, dna=dna, wt_label=wt_label)
+        variant = Variant(label=label, mutations=mutations, dna=dna, wt_label=wt_label, project=project)
         session.add(variant)
         session.flush()
         return variant
@@ -93,6 +99,7 @@ def update_variant(
     mutations: str | None = None,
     dna: str | None = None,
     wt_label: str | None = None,
+    project: str | None = None,
 ) -> Variant | None:
     """
     Update an existing variant's fields (only non-``None`` arguments are changed).
@@ -102,6 +109,7 @@ def update_variant(
     :param mutations: new mutation string, or ``None`` to keep.
     :param dna: new DNA sequence, or ``None`` to keep.
     :param wt_label: new WT label, or ``None`` to keep.
+    :param project: new project name, or ``None`` to keep.
     :return: the updated :class:`Variant`, or ``None`` if not found.
     """
     with get_session(engine) as session:
@@ -114,9 +122,49 @@ def update_variant(
             variant.dna = dna
         if wt_label is not None:
             variant.wt_label = wt_label
+        if project is not None:
+            variant.project = project
         variant.modified_at = datetime.now()
         session.add(variant)
         return variant
+
+
+def list_projects(engine: Engine) -> list[tuple[str, int]]:
+    """
+    List the distinct projects in the databank with their variant counts.
+
+    Variants without a project are grouped under an empty string (``""``), which
+    callers may present as "Unassigned".
+
+    :param engine: the database engine.
+    :return: a list of ``(project, variant_count)`` tuples, ordered by project name.
+    """
+    with get_session(engine) as session:
+        rows = session.exec(select(Variant.project, Variant.label)).all()
+        counts: dict[str, int] = {}
+        for project, _label in rows:
+            key = project or ""
+            counts[key] = counts.get(key, 0) + 1
+    return sorted(counts.items())
+
+
+def variants_for_project(engine: Engine, project: str) -> list[Variant]:
+    """
+    Return the variants belonging to a project, ordered by label.
+
+    :param engine: the database engine.
+    :param project: the project name (an empty string matches unassigned variants).
+    :return: the matching :class:`Variant` records.
+    """
+    with get_session(engine) as session:
+        if project:
+            rows = session.exec(select(Variant).where(Variant.project == project)).all()
+        else:
+            from sqlalchemy import Column, or_
+
+            project_column = cast("Column[str | None]", Variant.project)
+            rows = session.exec(select(Variant).where(or_(project_column.is_(None), project_column == ""))).all()
+        return sorted(rows, key=lambda v: v.label)
 
 
 def delete_variants(engine: Engine, labels: list[str]) -> int:

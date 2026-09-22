@@ -423,6 +423,22 @@ class MutagenesisApp(QMainWindow):
         config.color_scheme = scheme.value
         self.config_manager.save_config(config)
 
+    def apply_alignment_scheme(self, value: str) -> None:
+        """
+        Apply the alignment colour scheme to the databank page's alignment view.
+
+        The scheme is persisted by the caller (the Settings page); this only
+        pushes it to the live alignment view if a project alignment is shown.
+
+        :param value: the alignment colour scheme value (see alignment_colors).
+        """
+        from primut.gui.alignment_colors import parse_alignment_scheme
+
+        page = self._page("DatabankPage")
+        setter = getattr(page, "apply_alignment_scheme", None)
+        if callable(setter):
+            setter(parse_alignment_scheme(value))
+
     def _current_page_name(self) -> str:
         """Return the class name of the currently shown page."""
         widget = self._stack.currentWidget()

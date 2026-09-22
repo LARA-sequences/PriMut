@@ -1028,3 +1028,163 @@ def test_prefix_manual_edit_not_overridden(app_instance, qapp) -> None:
     ip._pdb_edit.setText("5XYZ")
     qapp.processEvents()
     assert ip._prefix_edit.text().strip() == "CUSTOM-"
+
+
+# ----------------------------------------------------------------------
+# Databank projects + variant alignment, settings tabs, project name
+# ----------------------------------------------------------------------
+
+
+def _seed_project_variants(app_instance, template_dna: str, project: str, labels_muts: list[tuple[str, str]]) -> None:
+    from primut.io import databank_io
+
+    for label, muts in labels_muts:
+        databank_io.add_variant(app_instance.engine, label, muts, dna=template_dna, wt_label=project, project=project)
+
+
+def test_databank_lists_projects(app_instance, qapp, template_dna) -> None:
+    """The databank page first lists the distinct projects with counts."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    _seed_project_variants(app_instance, template_dna, "Beta", [("B-01", "K5R")])
+    db = app_instance._page("DatabankPage")
+    db._refresh_projects()
+    qapp.processEvents()
+    texts = [w.text() for w in db._project_rows if hasattr(w, "text") and "No projects" not in w.text()]
+    assert any("Alpha" in t and "2" in t for t in texts), texts
+    assert any("Beta" in t and "1" in t for t in texts), texts
+    # The project list is shown, the detail/alignment is hidden.
+    assert not db._list_frame.isHidden()
+    assert db._detail_frame.isHidden()
+
+
+def test_databank_project_shows_alignment(app_instance, qapp, template_dna) -> None:
+    """Selecting a project shows the alignment of its variants."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+    assert db._current_project == "Alpha"
+    assert not db._detail_frame.isHidden()
+    assert db._list_frame.isHidden()
+    assert db._alignment.num_rows() == 2
+    assert db._alignment.num_columns() == len(template_dna) // 3
+    assert "Alpha" in db._project_title.text()
+    # Back navigation returns to the project list.
+    db._back_button.click()
+    qapp.processEvents()
+    assert db._current_project is None
+    assert not db._list_frame.isHidden()
+
+
+def test_alignment_column_selection_fade_and_clear(app_instance, qapp, template_dna) -> None:
+    """Selecting columns de-emphasises the rest; Clear selection restores it."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+    view = db._alignment
+    # Simulate a click on a column (x within the grid, y within a row).
+    col = 12
+    x = view._label_width + col * view._col_width + 3
+    y = view._header_height + 5
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    ev = QMouseEvent(
+        QMouseEvent.Type.MouseButtonPress,
+        QPoint(x, y),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.mousePressEvent(ev)
+    qapp.processEvents()
+    assert view.selected_positions() == {col}
+    assert view.has_selection()
+    # Clear selection (via the page button) restores the full view.
+    db._clear_button.click()
+    qapp.processEvents()
+    assert view.selected_positions() == set()
+    assert not view.has_selection()
+
+
+def test_alignment_multi_select_and_shift(app_instance, qapp, template_dna) -> None:
+    """Ctrl-click adds a column; Shift-click selects a range."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+    view = db._alignment
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    def press(col: int, mods: int) -> None:
+        x = view._label_width + col * view._col_width + 3
+        y = view._header_height + 5
+        ev = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress, QPoint(x, y), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, mods
+        )
+        view.mousePressEvent(ev)
+        qapp.processEvents()
+
+    press(2, Qt.KeyboardModifier.NoModifier)
+    press(5, Qt.KeyboardModifier.ControlModifier)
+    assert view.selected_positions() == {2, 5}
+    press(5, Qt.KeyboardModifier.ShiftModifier)  # shift from the anchor (2) to 5
+    assert view.selected_positions() == {2, 3, 4, 5}
+
+
+def test_settings_has_meaningful_tabs(app_instance, qapp) -> None:
+    """The settings page is organised into Appearance/Sequence/Alignment tabs."""
+    sp = app_instance._page("SettingsPage")
+    qapp.processEvents()
+    tab_names = [sp._tabs.tabText(i) for i in range(sp._tabs.count())]
+    assert tab_names == ["Appearance", "Sequence", "Alignment"]
+
+
+def test_settings_alignment_scheme_persists_and_applies(app_instance, qapp, template_dna) -> None:
+    """Choosing an alignment scheme persists it and applies it to the view."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+    sp = app_instance._page("SettingsPage")
+    # Move the alignment combo to the conservation scheme.
+    index = sp._alignment_combo.findData("conservation")
+    sp._alignment_combo.setCurrentIndex(index)
+    qapp.processEvents()
+    config = app_instance.config_manager.get_config()
+    assert config.alignment_color_scheme == "conservation"
+    from primut.gui.alignment_colors import AlignmentColorScheme
+
+    assert db._alignment._scheme == AlignmentColorScheme.CONSERVATION
+
+
+def test_input_project_name_committed_to_variant(app_instance, qapp, template_dna) -> None:
+    """The Project name field tags committed variants in the databank."""
+    from primut.io import databank_io
+
+    ip = app_instance._page("InputPage")
+    ip._project_edit.setText("MyProject")
+    ip._apply_sequence(template_dna, source="test", new_sequence_name="4HHB", keep_identifiers=True)
+    qapp.processEvents()
+    ip._mutations_box.set_content("K2N")
+    committed = ip._commit_variants()
+    assert committed == 1
+    bank = {v.label: v for v in databank_io.variants_for_project(app_instance.engine, "MyProject")}
+    assert len(bank) == 1
+    label = next(iter(bank))
+    assert bank[label].project == "MyProject"
+
+
+def test_app_apply_alignment_scheme(app_instance, qapp, template_dna) -> None:
+    """app.apply_alignment_scheme pushes the scheme to the databank alignment."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+    app_instance.apply_alignment_scheme("monochrome")
+    qapp.processEvents()
+    from primut.gui.alignment_colors import AlignmentColorScheme
+
+    assert db._alignment._scheme == AlignmentColorScheme.MONOCHROME

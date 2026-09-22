@@ -1,11 +1,18 @@
-"""Settings page: colour-scheme and appearance configuration (Qt)."""
+"""Settings page: tabbed configuration for appearance, sequence, and alignment."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QFrame, QGridLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
 
 from primut.gui.theme import (
     ColorScheme,
@@ -23,10 +30,14 @@ if TYPE_CHECKING:
 
 class SettingsPage(ScrollableFrame):
     """
-    Settings page.
+    Settings page, organised into meaningful tabs.
 
-    Lets the user switch between colour schemes at runtime and see a palette
-    preview. Colourblind-safe schemes are flagged and validated.
+    - **Appearance** — the application colour scheme, with a validated palette preview.
+    - **Sequence** — the per-residue colour scheme for the sequence view and the
+      DNA→protein translation (genetic-code) table.
+    - **Alignment** — the colour scheme used by the variant alignment view.
+
+    Colourblind-safe schemes are flagged and validated.
     """
 
     def __init__(self, parent: QWidget, app: MutagenesisApp) -> None:
@@ -42,7 +53,9 @@ class SettingsPage(ScrollableFrame):
         self._build()
 
     def _build(self) -> None:
-        """Build the settings widgets."""
+        """Build the tabbed settings widgets."""
+        from PySide6.QtWidgets import QTabWidget
+
         layout = self.layout()
         palette = self._app.active_palette
 
@@ -51,13 +64,27 @@ class SettingsPage(ScrollableFrame):
         title.setStyleSheet(f"color: {palette.fg};")
         layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        # Colour scheme selector
-        row = QWidget()
-        row_layout = QVBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
+        self._tabs = QTabWidget()
+        self._tabs.addTab(self._build_appearance_tab(), "Appearance")
+        self._tabs.addTab(self._build_sequence_tab(), "Sequence")
+        self._tabs.addTab(self._build_alignment_tab(), "Alignment")
+        layout.addWidget(self._tabs)
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # Tabs
+    # ------------------------------------------------------------------
+
+    def _build_appearance_tab(self) -> QWidget:
+        """Build the Appearance tab (colour scheme + palette preview)."""
+        tab = QWidget()
+        tab_layout = QVBoxLayout(tab)
+        tab_layout.setContentsMargins(8, 8, 8, 8)
+        palette = self._app.active_palette
+
         scheme_label = QLabel("Colour scheme")
         scheme_label.setStyleSheet(f"color: {palette.fg};")
-        row_layout.addWidget(scheme_label)
+        tab_layout.addWidget(scheme_label)
 
         self._scheme_combo = QComboBox()
         for scheme in get_all_schemes():
@@ -66,12 +93,12 @@ class SettingsPage(ScrollableFrame):
         current_index = self._scheme_combo.findData(self._app.color_scheme.value)
         self._scheme_combo.setCurrentIndex(current_index if current_index >= 0 else 0)
         self._scheme_combo.currentIndexChanged.connect(self._on_scheme_changed)
-        row_layout.addWidget(self._scheme_combo)
+        tab_layout.addWidget(self._scheme_combo)
 
         self._validation_label = QLabel("")
         self._validation_label.setWordWrap(True)
         self._validation_label.setStyleSheet(f"color: {palette.fg};")
-        row_layout.addWidget(self._validation_label)
+        tab_layout.addWidget(self._validation_label)
 
         # Palette preview: swatches with their role labels (not colour alone).
         preview_row = QWidget()
@@ -99,42 +126,20 @@ class SettingsPage(ScrollableFrame):
             role_label.setStyleSheet(f"color: {palette.fg_secondary}; font-size: {max(9, round(10 * s))}px;")
             role_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             preview_layout.addWidget(role_label, 1, i)
-        layout.addWidget(row)
-        layout.addWidget(preview_row)
+        tab_layout.addWidget(preview_row)
+        tab_layout.addStretch(1)
+        return tab
 
-        # Translation (genetic-code) table selector
-        table_row = QWidget()
-        table_row_layout = QVBoxLayout(table_row)
-        table_row_layout.setContentsMargins(0, 12, 0, 0)
-        table_title = QLabel("DNA → protein translation table")
-        table_title.setStyleSheet(f"color: {palette.fg};")
-        table_row_layout.addWidget(table_title)
-        table_hint = QLabel(
-            "Used when a DNA/RNA sequence is uploaded, pasted, or fetched and is automatically converted to protein."
-        )
-        table_hint.setWordWrap(True)
-        table_hint.setStyleSheet(f"color: {palette.fg_secondary};")
-        table_row_layout.addWidget(table_hint)
+    def _build_sequence_tab(self) -> QWidget:
+        """Build the Sequence tab (residue colours + translation table)."""
+        tab = QWidget()
+        tab_layout = QVBoxLayout(tab)
+        tab_layout.setContentsMargins(8, 8, 8, 8)
+        palette = self._app.active_palette
 
-        from primut.core.sequence import GENETIC_CODE_TABLES
-
-        self._table_combo = QComboBox()
-        for label, table_no in GENETIC_CODE_TABLES.items():
-            self._table_combo.addItem(label, table_no)
-        config = self._app.config_manager.get_config()
-        table_index = self._table_combo.findData(int(config.translation_table))
-        self._table_combo.setCurrentIndex(table_index if table_index >= 0 else 0)
-        self._table_combo.currentIndexChanged.connect(self._on_table_changed)
-        table_row_layout.addWidget(self._table_combo)
-        layout.addWidget(table_row)
-
-        # Per-residue colour scheme selector (for the sequence view)
-        residue_row = QWidget()
-        residue_row_layout = QVBoxLayout(residue_row)
-        residue_row_layout.setContentsMargins(0, 12, 0, 0)
         residue_title = QLabel("Sequence residue colours")
         residue_title.setStyleSheet(f"color: {palette.fg};")
-        residue_row_layout.addWidget(residue_title)
+        tab_layout.addWidget(residue_title)
         residue_hint = QLabel(
             "Colours each amino acid / base in the sequence view. Colourblind-safe "
             "schemes keep residues distinguishable under CVD simulation; every box also "
@@ -142,7 +147,7 @@ class SettingsPage(ScrollableFrame):
         )
         residue_hint.setWordWrap(True)
         residue_hint.setStyleSheet(f"color: {palette.fg_secondary};")
-        residue_row_layout.addWidget(residue_hint)
+        tab_layout.addWidget(residue_hint)
 
         from primut.gui.residue_colors import (
             all_residue_schemes,
@@ -158,10 +163,72 @@ class SettingsPage(ScrollableFrame):
         residue_index = self._residue_combo.findData(config.residue_color_scheme)
         self._residue_combo.setCurrentIndex(residue_index if residue_index >= 0 else 0)
         self._residue_combo.currentIndexChanged.connect(self._on_residue_scheme_changed)
-        residue_row_layout.addWidget(self._residue_combo)
-        layout.addWidget(residue_row)
+        tab_layout.addWidget(self._residue_combo)
 
-        layout.addStretch(1)
+        table_title = QLabel("DNA → protein translation table")
+        table_title.setStyleSheet(f"color: {palette.fg};")
+        tab_layout.addWidget(table_title)
+        table_hint = QLabel(
+            "Used when a DNA/RNA sequence is uploaded, pasted, or fetched and is automatically converted to protein."
+        )
+        table_hint.setWordWrap(True)
+        table_hint.setStyleSheet(f"color: {palette.fg_secondary};")
+        tab_layout.addWidget(table_hint)
+
+        from primut.core.sequence import GENETIC_CODE_TABLES
+
+        self._table_combo = QComboBox()
+        for label, table_no in GENETIC_CODE_TABLES.items():
+            self._table_combo.addItem(label, table_no)
+        config = self._app.config_manager.get_config()
+        table_index = self._table_combo.findData(int(config.translation_table))
+        self._table_combo.setCurrentIndex(table_index if table_index >= 0 else 0)
+        self._table_combo.currentIndexChanged.connect(self._on_table_changed)
+        tab_layout.addWidget(self._table_combo)
+        tab_layout.addStretch(1)
+        return tab
+
+    def _build_alignment_tab(self) -> QWidget:
+        """Build the Alignment tab (variant alignment colour scheme)."""
+        tab = QWidget()
+        tab_layout = QVBoxLayout(tab)
+        tab_layout.setContentsMargins(8, 8, 8, 8)
+        palette = self._app.active_palette
+
+        align_title = QLabel("Variant alignment colours")
+        align_title.setStyleSheet(f"color: {palette.fg};")
+        tab_layout.addWidget(align_title)
+        align_hint = QLabel(
+            "Colours each cell of the variant alignment shown on the Variant Databank "
+            "page. “Conservation” colours a column by how variable it is across the "
+            "aligned variants; the other schemes colour each residue. The one-letter "
+            "code is always shown, so no information relies on colour alone."
+        )
+        align_hint.setWordWrap(True)
+        align_hint.setStyleSheet(f"color: {palette.fg_secondary};")
+        tab_layout.addWidget(align_hint)
+
+        from primut.gui.alignment_colors import (
+            alignment_scheme_display_name,
+            alignment_scheme_is_cvd_safe,
+            all_alignment_schemes,
+        )
+
+        self._alignment_combo = QComboBox()
+        for scheme in all_alignment_schemes():
+            suffix = "  (colourblind-safe)" if alignment_scheme_is_cvd_safe(scheme) else ""
+            self._alignment_combo.addItem(alignment_scheme_display_name(scheme) + suffix, scheme.value)
+        config = self._app.config_manager.get_config()
+        index = self._alignment_combo.findData(config.alignment_color_scheme)
+        self._alignment_combo.setCurrentIndex(index if index >= 0 else 0)
+        self._alignment_combo.currentIndexChanged.connect(self._on_alignment_scheme_changed)
+        tab_layout.addWidget(self._alignment_combo)
+        tab_layout.addStretch(1)
+        return tab
+
+    # ------------------------------------------------------------------
+    # Handlers
+    # ------------------------------------------------------------------
 
     def _on_scheme_changed(self, index: int) -> None:
         """
@@ -203,3 +270,21 @@ class SettingsPage(ScrollableFrame):
         config = self._app.config_manager.get_config()
         config.residue_color_scheme = str(value)
         self._app.config_manager.save_config(config)
+        # Live-update any open sequence view.
+        from primut.gui.pages.input_page import InputPage
+
+        input_page = self._app._page("InputPage")
+        if isinstance(input_page, InputPage):
+            input_page._sequence_view.set_scheme(str(value))
+
+    def _on_alignment_scheme_changed(self, index: int) -> None:
+        """
+        Persist the selected alignment colour scheme and apply it live.
+
+        :param index: the combo-box index.
+        """
+        value = self._alignment_combo.itemData(index)
+        config = self._app.config_manager.get_config()
+        config.alignment_color_scheme = str(value)
+        self._app.config_manager.save_config(config)
+        self._app.apply_alignment_scheme(str(value))

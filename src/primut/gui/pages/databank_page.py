@@ -1,4 +1,4 @@
-"""Variant Databank page: browse, search, edit, and manage saved variants (Qt)."""
+"""Variant Databank page: browse projects, view variant alignments, manage variants."""
 
 from __future__ import annotations
 
@@ -13,18 +13,30 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from primut.gui.alignment_colors import AlignmentColorScheme
+from primut.gui.alignment_view import AlignmentView
 from primut.gui.widgets import ScrollableFrame, StatusBadge
 
 if TYPE_CHECKING:
     from primut.gui.app import MutagenesisApp
+    from primut.io.db import Variant
 
 
 class DatabankPage(ScrollableFrame):
-    """List, search, filter, and manage the variant databank."""
+    """
+    Browse the variant databank as projects and view each project's alignment.
+
+    The page first lists all **projects** (the names entered on the User Input
+    page). Selecting a project shows a high-performance **sequence alignment** of
+    that project's variants, where clicking one or more columns de-emphasises the
+    rest of the alignment (a **Clear selection** button restores the full view).
+    A **← All projects** button returns to the project list.
+    """
 
     def __init__(self, parent: QWidget, app: MutagenesisApp) -> None:
         """
@@ -37,9 +49,15 @@ class DatabankPage(ScrollableFrame):
         del parent
         self._app = app
         self._rows: list[QWidget] = []
+        self._project_rows: list[QWidget] = []
         self._selection: dict[str, bool] = {}
+        self._current_project: str | None = None  # None => showing the project list
         self._build()
-        self._refresh()
+        self._show_project_list()
+
+    # ------------------------------------------------------------------
+    # Construction
+    # ------------------------------------------------------------------
 
     def _build(self) -> None:
         """Build the databank widgets."""
@@ -51,24 +69,62 @@ class DatabankPage(ScrollableFrame):
         heading.setStyleSheet(f"color: {palette.fg};")
         layout.addWidget(heading, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        # Search row
+        # Navigation row: back-to-projects + project title + clear selection.
+        nav = QWidget()
+        nav_layout = QHBoxLayout(nav)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        self._back_button = QPushButton("← All projects")
+        self._back_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._back_button.clicked.connect(self._show_project_list)
+        self._project_title = QLabel("")
+        self._project_title.setStyleSheet(f"color: {palette.fg}; font-weight: bold;")
+        self._clear_button = QPushButton("Clear selection")
+        self._clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_button.clicked.connect(self._clear_selection)
+        nav_layout.addWidget(self._back_button)
+        nav_layout.addWidget(self._project_title, 1)
+        nav_layout.addWidget(self._clear_button)
+        layout.addWidget(nav)
+
+        # Project list (shown when no project is selected).
+        self._list_frame = QFrame()
+        self._list_layout = QVBoxLayout(self._list_frame)
+        self._list_layout.setContentsMargins(0, 0, 0, 0)
+        self._list_layout.setSpacing(4)
+        layout.addWidget(self._list_frame)
+
+        # Project detail: alignment + variant management (shown when selected).
+        self._detail_frame = QFrame()
+        detail_layout = QVBoxLayout(self._detail_frame)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+
+        # Alignment view inside its own (2-D) scroll area.
+        self._alignment = AlignmentView()
+        self._alignment_scroll = QScrollArea()
+        self._alignment_scroll.setWidget(self._alignment)
+        self._alignment_scroll.setWidgetResizable(True)
+        from primut.gui.theme import scale_factor
+
+        self._alignment_scroll.setFixedHeight(round(420 * scale_factor()))
+        detail_layout.addWidget(self._alignment_scroll)
+
+        # Variant management for the selected project.
         search = QWidget()
         search_layout = QHBoxLayout(search)
         search_layout.setContentsMargins(0, 0, 0, 0)
         self._search_edit = QLineEdit()
         self._search_edit.setPlaceholderText("Search label…")
-        self._search_edit.returnPressed.connect(self._refresh)
+        self._search_edit.returnPressed.connect(self._refresh_variants)
         search_button = QPushButton("Search")
-        search_button.clicked.connect(self._refresh)
+        search_button.clicked.connect(self._refresh_variants)
         self._count_combo = QComboBox()
         self._count_combo.addItems(["all", "1", "2", "3+"])
-        self._count_combo.currentIndexChanged.connect(self._refresh)
+        self._count_combo.currentIndexChanged.connect(self._refresh_variants)
         search_layout.addWidget(self._search_edit, 1)
         search_layout.addWidget(search_button)
         search_layout.addWidget(self._count_combo)
-        layout.addWidget(search)
+        detail_layout.addWidget(search)
 
-        # Actions
         actions = QWidget()
         actions_layout = QHBoxLayout(actions)
         actions_layout.setContentsMargins(0, 0, 0, 0)
@@ -86,25 +142,154 @@ class DatabankPage(ScrollableFrame):
             button.clicked.connect(command)
             actions_layout.addWidget(button)
         actions_layout.addStretch(1)
-        layout.addWidget(actions)
+        detail_layout.addWidget(actions)
 
-        # Variant list container
-        self._list_frame = QFrame()
-        self._list_layout = QVBoxLayout(self._list_frame)
-        self._list_layout.setContentsMargins(0, 0, 0, 0)
-        self._list_layout.setSpacing(2)
-        layout.addWidget(self._list_frame)
+        self._variant_list_frame = QFrame()
+        self._variant_list_layout = QVBoxLayout(self._variant_list_frame)
+        self._variant_list_layout.setContentsMargins(0, 0, 0, 0)
+        self._variant_list_layout.setSpacing(2)
+        detail_layout.addWidget(self._variant_list_frame)
 
-    def _refresh(self) -> None:
-        """Re-query the databank and rebuild the list."""
+        layout.addWidget(self._detail_frame)
+
+    # ------------------------------------------------------------------
+    # Views
+    # ------------------------------------------------------------------
+
+    def _show_project_list(self) -> None:
+        """Show the list of projects (the default view)."""
+        self._current_project = None
+        self._list_frame.show()
+        self._detail_frame.hide()
+        self._back_button.hide()
+        self._clear_button.hide()
+        self._project_title.setText("Projects")
+        self._refresh_projects()
+
+    def _show_project(self, project: str) -> None:
+        """Show the alignment + variant management for a project."""
+        self._current_project = project
+        self._list_frame.hide()
+        self._detail_frame.show()
+        self._back_button.show()
+        self._clear_button.show()
+        from primut.io import databank_io
+
+        count = len(databank_io.variants_for_project(self._app.engine, project))
+        display = project if project else "(unassigned)"
+        self._project_title.setText(f"{display}  ·  {count} variant(s)")
+        self._alignment.set_alignment(
+            self._build_alignment_rows(project),
+            self._current_alignment_scheme(),
+            self._app.active_palette,
+        )
+        self._refresh_variants()
+
+    def _current_alignment_scheme(self) -> AlignmentColorScheme:
+        """Return the configured alignment colour scheme."""
+        from primut.gui.alignment_colors import parse_alignment_scheme
+
+        return parse_alignment_scheme(str(self._app.config_manager.get_config().alignment_color_scheme))
+
+    def apply_alignment_scheme(self, scheme: AlignmentColorScheme) -> None:
+        """
+        Apply a new alignment colour scheme to the visible alignment.
+
+        :param scheme: the alignment colour scheme to apply.
+        """
+        if self._current_project is not None:
+            self._alignment.set_scheme(scheme)
+
+    def _build_alignment_rows(self, project: str) -> list[tuple[str, str]]:
+        """
+        Build the aligned ``(label, protein)`` rows for a project's variants.
+
+        :param project: the project name (empty string for unassigned variants).
+        :return: the rows for the alignment view.
+        """
+        from primut.core.variant_sequence import apply_mutations_to_protein, wt_protein
+        from primut.io import databank_io
+
+        variants = databank_io.variants_for_project(self._app.engine, project)
+        if not variants:
+            return []
+        wt_dna = next((v.dna for v in variants if v.dna), "")
+        if not wt_dna:
+            return [(v.label, "") for v in variants]
+        table = int(self._app.config_manager.get_config().translation_table)
+        wt = wt_protein(wt_dna, table=table)
+        return [(v.label, apply_mutations_to_protein(wt, v.mutations or "")) for v in variants]
+
+    # ------------------------------------------------------------------
+    # Project list
+    # ------------------------------------------------------------------
+
+    def _refresh_projects(self) -> None:
+        """Rebuild the project list from the databank."""
+        from primut.io import databank_io
+
+        for row in self._project_rows:
+            row.setParent(None)
+        self._project_rows = []
+        projects = databank_io.list_projects(self._app.engine)
+        palette = self._app.active_palette
+        if not projects:
+            hint = QLabel("No projects yet. Run a workflow on the User Input page to create one.")
+            hint.setWordWrap(True)
+            hint.setStyleSheet(f"color: {palette.fg_secondary};")
+            self._list_layout.addWidget(hint)
+            self._project_rows.append(hint)
+            self.update()
+            return
+        for project, count in projects:
+            display = project if project else "(unassigned)"
+            button = QPushButton(f"{display}   ·   {count} variant(s)")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(
+                f"QPushButton {{ text-align: left; padding: 8px; border: 1px solid {palette.border}; "
+                f"border-radius: 6px; background: {palette.bg_secondary}; color: {palette.fg}; }}"
+                f"QPushButton:hover {{ border-color: {palette.accent}; }}"
+            )
+            button.clicked.connect(lambda _c=False, p=project: self._show_project(p))
+            self._list_layout.addWidget(button)
+            self._project_rows.append(button)
+        self.update()
+
+    # ------------------------------------------------------------------
+    # Variant management (for the selected project)
+    # ------------------------------------------------------------------
+
+    def _project_variants(self) -> list[Variant]:
+        """Return the (search-filtered) variants of the current project."""
+        from primut.io import databank_io
+
+        if self._current_project is None:
+            return []
+        query = self._search_edit.text().strip()
+        variants = databank_io.variants_for_project(self._app.engine, self._current_project)
+        if query:
+            variants = [v for v in variants if query.lower() in v.label.lower()]
+        count_text = self._count_combo.currentText()
+        if count_text != "all":
+            wanted = None if count_text == "3+" else int(count_text)
+            filtered = []
+            for v in variants:
+                n = len([m for m in (v.mutations or "").split(",") if m.strip()])
+                if wanted is None:
+                    if n >= 3:
+                        filtered.append(v)
+                elif n == wanted:
+                    filtered.append(v)
+            variants = filtered
+        return variants
+
+    def _refresh_variants(self) -> None:
+        """Rebuild the variant list for the current project."""
         for row in self._rows:
             row.setParent(None)
         self._rows = []
         self._selection = {}
-        query = self._search_edit.text().strip()
-        from primut.io import databank_io
-
-        variants = databank_io.search_variants(self._app.engine, query)
+        variants = self._project_variants()
         for variant in variants:
             row = QWidget()
             row_layout = QHBoxLayout(row)
@@ -124,9 +309,13 @@ class DatabankPage(ScrollableFrame):
             row_layout.addWidget(label_widget, 1)
             row_layout.addWidget(mut_label)
             row_layout.addWidget(badge)
-            self._list_layout.addWidget(row)
+            self._variant_list_layout.addWidget(row)
             self._rows.append(row)
         self.update()
+
+    def _clear_selection(self) -> None:
+        """Clear the alignment column selection (full coloured view)."""
+        self._alignment.clear_selection()
 
     def _toggle(self, label: str, checked: bool) -> None:
         """Update the selection state for a variant."""
@@ -138,16 +327,14 @@ class DatabankPage(ScrollableFrame):
 
     def _select_all(self) -> None:
         """Select all listed variants."""
-        from primut.io import databank_io
-
-        for variant in databank_io.search_variants(self._app.engine, self._search_edit.text().strip()):
+        for variant in self._project_variants():
             self._selection[variant.label] = True
-        self._refresh()
+        self._refresh_variants()
 
     def _deselect_all(self) -> None:
         """Deselect all listed variants."""
         self._selection = {}
-        self._refresh()
+        self._refresh_variants()
 
     def _delete_selection(self) -> None:
         """Delete the selected variants (with an undo snapshot)."""
@@ -158,7 +345,9 @@ class DatabankPage(ScrollableFrame):
 
         self._app.undo_stack.append(databank_io.load_databank(self._app.engine))
         databank_io.delete_variants(self._app.engine, labels)
-        self._refresh()
+        self._refresh_variants()
+        if self._current_project is not None:
+            self._show_project(self._current_project)  # refresh alignment + count
 
     def _undo_delete(self) -> None:
         """Restore the last deleted databank snapshot."""
@@ -170,7 +359,8 @@ class DatabankPage(ScrollableFrame):
             for label, mutations in state.items():
                 if not databank_io.get_variant(self._app.engine, label):
                     databank_io.add_variant(self._app.engine, label, mutations)
-            self._refresh()
+            if self._current_project is not None:
+                self._show_project(self._current_project)
 
     def _print_labels(self) -> None:
         """Generate a Herma 10900 barcode-label PDF for the selection."""
@@ -185,7 +375,7 @@ class DatabankPage(ScrollableFrame):
         """Open the add-variants dialog."""
         from primut.gui.dialogs import AddVariantsDialog
 
-        AddVariantsDialog(self, self._app, self._refresh)
+        AddVariantsDialog(self, self._app, self._refresh_variants)
 
     def _edit_variants(self) -> None:
         """Open the variant editor dialog for the first selected variant."""
@@ -194,4 +384,4 @@ class DatabankPage(ScrollableFrame):
             return
         from primut.gui.dialogs import VariantEditorDialog
 
-        VariantEditorDialog(self, self._app, labels[0], self._refresh)
+        VariantEditorDialog(self, self._app, labels[0], self._refresh_variants)
