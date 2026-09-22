@@ -291,6 +291,14 @@ class MutagenesisApp(QMainWindow):
         if self._help_panel_expanded():
             self._update_help_for_current_page()
 
+    def status(self, message: str) -> None:
+        """
+        Show a transient status message in the status bar.
+
+        :param message: the message to display.
+        """
+        self._status_bar.showMessage(message)
+
     def _page_index(self, page_class_name: str) -> int:
         """Return the stack index for a page class name."""
         for i in range(self._stack.count()):

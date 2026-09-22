@@ -7,13 +7,24 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QWidget
 
-from primut.gui.widgets import PlaceholderTextEdit, ProtocolHtmlView, ScrollableFrame
+from primut.gui.widgets import PlaceholderTextEdit, ProtocolHtmlView, ScrollableFrame, svg_icon_pixmap
 
 if TYPE_CHECKING:
     from primut.gui.app import MutagenesisApp
     from primut.protocol_model import Protocol
+
+
+#: A document-with-folded-corner glyph (a "PDF file" icon) as single-colour SVG.
+_PDF_SVG: str = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+    'stroke="{c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/>'
+    '<path d="M13 2v7h7"/>'
+    "</svg>"
+)
 
 
 class ProtocolPage(ScrollableFrame):
@@ -56,9 +67,16 @@ class ProtocolPage(ScrollableFrame):
         refresh.clicked.connect(self._refresh)
         open_html = QPushButton("Open HTML in browser")
         open_html.clicked.connect(self._open_html)
+        pdf_pixmap = svg_icon_pixmap(_PDF_SVG, 18, palette.fg)
+        export_pdf = QPushButton("Export to PDF")
+        export_pdf.setIcon(QIcon(pdf_pixmap))
+        export_pdf.setIconSize(pdf_pixmap.size())
+        export_pdf.setToolTip("Export the current protocol to a PDF file")
+        export_pdf.clicked.connect(self._export_pdf)
         ctrl.addWidget(load)
         ctrl.addWidget(refresh)
         ctrl.addWidget(open_html)
+        ctrl.addWidget(export_pdf)
         ctrl.addStretch(1)
         layout.addWidget(controls)
 
@@ -143,6 +161,30 @@ class ProtocolPage(ScrollableFrame):
         html_path = Path(self._app._output_dir() or ".") / "mutagenesis_protocol.html"
         if html_path.exists():
             webbrowser.open(f"file://{html_path}")
+
+    def _export_pdf(self) -> None:
+        """
+        Export the current protocol to a PDF file in the output directory.
+
+        Renders the in-window protocol with the pure-stdlib PDF writer and
+        writes it to ``mutagenesis_protocol.pdf`` in the current output
+        directory, then reports the path in the status bar.
+        """
+        if self._protocol is None:
+            self._app.status("No protocol to export — run the workflow on the User Input page first.")
+            return
+        from primut.protocol import PDF_FILENAME
+        from primut.protocol_pdf import render_pdf
+
+        out_dir = Path(self._app._output_dir() or ".")
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            pdf_path = out_dir / PDF_FILENAME
+            pdf_path.write_bytes(render_pdf(self._protocol))
+        except OSError as exc:
+            self._app.status(f"PDF export failed: {exc}")
+            return
+        self._app.status(f"PDF exported to {pdf_path}")
 
     def _refresh(self) -> None:
         """Render the current protocol (or a placeholder)."""

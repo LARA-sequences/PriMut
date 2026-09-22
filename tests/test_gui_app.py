@@ -1188,3 +1188,77 @@ def test_app_apply_alignment_scheme(app_instance, qapp, template_dna) -> None:
     from primut.gui.alignment_colors import AlignmentColorScheme
 
     assert db._alignment._scheme == AlignmentColorScheme.MONOCHROME
+
+
+# ----------------------------------------------------------------------
+# Protocol page "Export to PDF" button
+# ----------------------------------------------------------------------
+
+
+def _export_pdf_button(page):
+    from PySide6.QtWidgets import QPushButton
+
+    for button in page.findChildren(QPushButton):
+        if button.text() == "Export to PDF":
+            return button
+    raise AssertionError("Export to PDF button not found on the Protocol page")
+
+
+def _sample_protocol():
+    from primut.protocol_model import Protocol, ProtocolRound, ProtocolStep, Variant
+
+    return Protocol(
+        title="PDF Export Test",
+        variant_prefix="7ABC-",
+        final_variants=[Variant("7ABC-01", ["K2N"])],
+        rounds=[ProtocolRound(1, [ProtocolStep("7ABC-01", "WT", ["K2N"])])],
+        all_variants=[Variant("7ABC-01", ["K2N"])],
+    )
+
+
+def test_protocol_page_export_pdf_button_has_icon(app_instance, qapp) -> None:
+    """The Protocol page shows an 'Export to PDF' button carrying a PDF icon."""
+    from primut.gui.pages.protocol_page import ProtocolPage
+
+    page = app_instance._page("ProtocolPage")
+    assert isinstance(page, ProtocolPage)
+    button = _export_pdf_button(page)
+    assert button.icon() is not None
+    assert not button.icon().isNull()
+    assert button.iconSize().width() > 0 and button.iconSize().height() > 0
+
+
+def test_protocol_page_export_pdf_without_protocol(app_instance, qapp, tmp_path) -> None:
+    """Exporting with no protocol does not write a file and reports it."""
+    from primut.gui.pages.protocol_page import ProtocolPage
+    from primut.protocol import PDF_FILENAME
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    app_instance.output_dir = str(out_dir)
+    page = app_instance._page("ProtocolPage")
+    assert isinstance(page, ProtocolPage)
+    page._protocol = None
+    page._export_pdf()
+    qapp.processEvents()
+    assert not (out_dir / PDF_FILENAME).exists()
+
+
+def test_protocol_page_export_pdf_writes_file(app_instance, qapp, tmp_path) -> None:
+    """Exporting a protocol writes a non-empty PDF to the output directory."""
+    from primut.gui.pages.protocol_page import ProtocolPage
+    from primut.protocol import PDF_FILENAME
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    app_instance.output_dir = str(out_dir)
+    page = app_instance._page("ProtocolPage")
+    assert isinstance(page, ProtocolPage)
+    page._protocol = _sample_protocol()
+    page._export_pdf()
+    qapp.processEvents()
+    pdf_path = out_dir / PDF_FILENAME
+    assert pdf_path.exists()
+    data = pdf_path.read_bytes()
+    assert len(data) > 0
+    assert data.startswith(b"%PDF")
