@@ -2,7 +2,7 @@
   "version": 2,
   "sessionId": "session-21778da9-8982-4613-a5e3-3f5d11a2a103",
   "cwd": "/lair/source/projects/science/bioinformatics/primut",
-  "updatedAt": 1789996380930,
+  "updatedAt": 1790075109684,
   "checkpoints": [
     {
       "turn": 1,
@@ -447,6 +447,83 @@
       "after": {
         "commit": "9b2128cac57e7b1ee66e59b84b02b12838a8738a",
         "time": 1789996380434
+      }
+    },
+    {
+      "turn": 34,
+      "commit": "d93afb2eee844090f8ecb61cab488fe60cdaa6b1",
+      "parent": "9b2128cac57e7b1ee66e59b84b02b12838a8738a",
+      "time": 1789999591288,
+      "untracked": [],
+      "truncated": false,
+      "after": {
+        "commit": "ae712ccc6d02ca14705baa33d785396e1d99aba6",
+        "time": 1790015618927
+      }
+    },
+    {
+      "turn": 35,
+      "commit": "ae712ccc6d02ca14705baa33d785396e1d99aba6",
+      "parent": "ae712ccc6d02ca14705baa33d785396e1d99aba6",
+      "time": 1790015618943,
+      "untracked": [],
+      "truncated": false,
+      "after": {
+        "commit": "d0b6066886de3a43c97b71584b3559d83643a27f",
+        "time": 1790022102919
+      }
+    },
+    {
+      "turn": 36,
+      "commit": "d0b6066886de3a43c97b71584b3559d83643a27f",
+      "parent": "d0b6066886de3a43c97b71584b3559d83643a27f",
+      "time": 1790022102956,
+      "untracked": [
+        "mutagenesis_protocol.html",
+        "mutagenesis_protocol.pdf",
+        "primer_sets.json",
+        "protocol_data.json"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "f8305936966ddb712e6d8ce617363976e17e4e75",
+        "time": 1790032946788
+      }
+    },
+    {
+      "turn": 37,
+      "commit": "f8305936966ddb712e6d8ce617363976e17e4e75",
+      "parent": "f8305936966ddb712e6d8ce617363976e17e4e75",
+      "time": 1790032946798,
+      "untracked": [],
+      "truncated": false,
+      "after": {
+        "commit": "c7dded5f9ee7dd87989a84c04014212f46a6e0ec",
+        "time": 1790045307387
+      }
+    },
+    {
+      "turn": 38,
+      "commit": "c7dded5f9ee7dd87989a84c04014212f46a6e0ec",
+      "parent": "c7dded5f9ee7dd87989a84c04014212f46a6e0ec",
+      "time": 1790045307396,
+      "untracked": [],
+      "truncated": false,
+      "after": {
+        "commit": "d878b6329ac8b170462349f87a500248e0c04f2d",
+        "time": 1790070585439
+      }
+    },
+    {
+      "turn": 39,
+      "commit": "d878b6329ac8b170462349f87a500248e0c04f2d",
+      "parent": "d878b6329ac8b170462349f87a500248e0c04f2d",
+      "time": 1790070585475,
+      "untracked": [],
+      "truncated": false,
+      "after": {
+        "commit": "07d37aca9b99d5dbb9424d118c2487e08fb7f866",
+        "time": 1790075109350
       }
     }
   ],
