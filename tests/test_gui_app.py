@@ -1262,3 +1262,76 @@ def test_protocol_page_export_pdf_writes_file(app_instance, qapp, tmp_path) -> N
     data = pdf_path.read_bytes()
     assert len(data) > 0
     assert data.startswith(b"%PDF")
+
+
+# ----------------------------------------------------------------------
+# Alignment view rendering quality (HiDPI + selection without corruption)
+# ----------------------------------------------------------------------
+
+
+def _alignment_view(app_instance, rows):
+    from primut.gui.alignment_colors import AlignmentColorScheme
+    from primut.gui.alignment_view import AlignmentView
+
+    view = AlignmentView()
+    view.set_alignment(rows, AlignmentColorScheme.RESIDUE, app_instance.active_palette)
+    return view
+
+
+def _col_delta(view, img_a, img_b, col: int) -> float:
+    """Mean per-channel |Δ| for one column's cell interior (device-pixel sampling)."""
+    dpr = view.devicePixelRatioF()
+    lw, cw, hh, rh = view._label_width, view._col_width, view._header_height, view._row_height
+    img_w, img_h = img_a.width(), img_a.height()
+    x0 = int((lw + col * cw + 3) * dpr)
+    x1 = int((lw + col * cw + cw - 4) * dpr)
+    x0, x1 = max(0, x0), min(img_w - 1, x1)
+    tot, n = 0, 0
+    for row in range(view.num_rows()):
+        y0 = int((hh + row * rh + 4) * dpr)
+        y1 = int((hh + row * rh + rh - 5) * dpr)
+        y0, y1 = max(0, y0), min(img_h - 1, y1)
+        for x in range(x0, x1 + 1):
+            for y in range(y0, y1 + 1):
+                a, b = img_a.pixelColor(x, y), img_b.pixelColor(x, y)
+                tot += abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue())
+                n += 1
+    return tot / (n * 3) if n else 0.0
+
+
+def test_alignment_selection_preserves_selected_columns(app_instance, qapp) -> None:
+    """Selecting columns fades the rest but leaves selected columns pixel-identical."""
+    seq = "MK" + "K" * 30 + "R" + "K" * 8  # 42 residues
+    rows = [(f"V-{i:02d}", seq) for i in range(3)]
+    view = _alignment_view(app_instance, rows)
+    view.resize(view.sizeHint())
+    qapp.processEvents()
+    img1 = view.grab().toImage()
+    col = 10
+    view._selected = {col}
+    qapp.processEvents()
+    img2 = view.grab().toImage()
+    d_sel = _col_delta(view, img1, img2, col)
+    d_uns = _col_delta(view, img1, img2, 5)
+    assert d_sel < 8, f"selected column must be (near) untouched, got {d_sel:.1f}"
+    assert d_uns > 15, f"unselected column must be visibly faded, got {d_uns:.1f}"
+    # Clearing the selection restores the original grid.
+    view.clear_selection()
+    qapp.processEvents()
+    img3 = view.grab().toImage()
+    assert _col_delta(view, img1, img3, col) < 8
+    assert _col_delta(view, img1, img3, 5) < 8
+
+
+def test_alignment_cache_renders_at_device_pixel_ratio(app_instance, qapp, monkeypatch) -> None:
+    """The grid cache is rendered at the device-pixel-ratio (crisp, no upscaling)."""
+    from primut.gui.alignment_view import AlignmentView
+
+    view = _alignment_view(app_instance, [("A", "M" + "K" * 20), ("B", "M" + "K" * 20)])
+    monkeypatch.setattr(AlignmentView, "devicePixelRatioF", lambda self: 2.0)
+    view._render_grid()
+    pm = view._grid_pixmap
+    assert pm is not None
+    assert pm.devicePixelRatio() == 2.0
+    assert pm.width() == 2 * view._grid_width()
+    assert pm.height() == 2 * view._grid_height()

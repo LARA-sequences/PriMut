@@ -5,26 +5,32 @@ The alignment is a grid of variant rows × sequence-position columns. Every cell
 shows a one-letter residue coloured by a configurable scheme (see
 :mod:`primut.gui.alignment_colors`).
 
-Performance (inspired by PyMol-style MSA viewers):
+Performance (inspired by PyMol-style MSA viewers) and quality:
 
 - The coloured grid is rendered **once** into a :class:`QPixmap` cache whenever
-  the alignment or the colour scheme changes. :meth:`paintEvent` simply blits
-  that cache, so scrolling and redraws are a single blit rather than tens of
-  thousands of draw calls.
-- Column **selection** only draws a light overlay (a semi-transparent fade over
-  the unselected columns and a highlight ring over the selected ones) on top of
-  the cached grid, so toggling a selection is cheap even for large alignments.
+  the alignment, scheme, palette, or device-pixel ratio changes. The cache is
+  rendered at the widget's **device-pixel-ratio** (``devicePixelRatioF()``), so
+  :meth:`paintEvent` blits it 1:1 — crisp on high-DPI screens, never a scaled,
+  pixelated image. Scrolling and redraws are a single GPU blit rather than tens
+  of thousands of draw calls.
+- Column **selection** is a lightweight overlay: the *unselected* columns are
+  faded with a semi-transparent neutral wash drawn only over the contiguous
+  runs that are not selected, and each selected column is ringed with an accent
+  outline plus a header chip. Nothing is re-blitted from the cache, so the
+  selected columns remain pixel-identical to the rendered grid.
 
-The one-letter code is always drawn on the cell, so no information is conveyed
-by colour alone.
+A fixed-width (monospace) cell font keeps every residue in its own column, and
+rounded cells + subtle row banding make the grid legible at a glance. The
+one-letter code is always drawn on the cell, so no information is conveyed by
+colour alone.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 if TYPE_CHECKING:
@@ -34,6 +40,9 @@ if TYPE_CHECKING:
 
 class AlignmentView(QWidget):
     """Render an aligned set of variant sequences as a coloured, selectable grid."""
+
+    # Above this many cells, drop the (nicer) rounded corners for speed.
+    _ROUNDED_CELL_LIMIT = 200_000
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """
@@ -52,7 +61,10 @@ class AlignmentView(QWidget):
         self._row_height: int = 20
         self._label_width: int = 140
         self._header_height: int = 18
-        self._set_font_sizes()
+        self._set_geometry_sizes()
+        # We repaint the entire rectangle (opaque background fill first), so let
+        # Qt skip the off-screen composition for this widget.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
 
     # ------------------------------------------------------------------
     # Configuration
@@ -133,7 +145,7 @@ class AlignmentView(QWidget):
             distinct.append(len(residues))
         return distinct
 
-    def _set_font_sizes(self) -> None:
+    def _set_geometry_sizes(self) -> None:
         """Scale the base geometry to the current DPI factor."""
         from primut.gui.theme import scale_factor
 
@@ -161,7 +173,10 @@ class AlignmentView(QWidget):
 
     def minimumSizeHint(self) -> QSize:
         """Report a modest minimum so the widget is usable in narrow layouts."""
-        return QSize(round(200 * 1.0), round(120 * 1.0))
+        from primut.gui.theme import scale_factor
+
+        s = scale_factor()
+        return QSize(round(200 * s), round(120 * s))
 
     def _cell_rect(self, row: int, col: int) -> QRect:
         """Return the rectangle of the cell at ``(row, col)`` (1px gap)."""
@@ -182,55 +197,84 @@ class AlignmentView(QWidget):
         return col if 0 <= col < self.num_columns() else -1
 
     # ------------------------------------------------------------------
-    # Grid rendering (cached)
+    # Grid rendering (cached, device-pixel-aware)
     # ------------------------------------------------------------------
 
     def _render_grid(self) -> None:
-        """Render the coloured grid into the pixmap cache (once per change)."""
-        from primut.gui.alignment_colors import alignment_text_color, get_alignment_color
+        """
+        Render the coloured grid into the pixmap cache.
 
+        The cache is drawn at the widget's device-pixel-ratio so the subsequent
+        blit in :meth:`paintEvent` is a 1:1 copy (no scaling, no pixelation).
+        """
+        from primut.gui.alignment_colors import alignment_text_color, get_alignment_color
+        from primut.gui.theme import scale_factor
+
+        dpr = max(1.0, self.devicePixelRatioF() or 1.0)
         width = max(1, self._grid_width())
         height = max(1, self._grid_height())
-        pixmap = QPixmap(width, height)
-        pixmap.fill(QColor(self._palette.bg if self._palette else "#1e293b"))
+        pixmap = QPixmap(QSize(max(1, round(width * dpr)), max(1, round(height * dpr))))
+        pixmap.setDevicePixelRatio(dpr)
+        bg = self._palette.bg if self._palette else "#1e293b"
+        pixmap.fill(QColor(bg))
+
         painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.scale(dpr, dpr)  # draw in logical coordinates; output is dpr-scaled
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-        header_font = QFont()
-        header_font.setPointSize(max(7, round(8 * (self._row_height / 20.0))))
-        cell_font = QFont()
-        cell_font.setPointSize(max(8, round(9 * (self._row_height / 20.0))))
-        cell_font.setBold(True)
+        s = scale_factor()
+        cell_font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        cell_font.setPixelSize(max(8, round(12 * s)))
+        cell_font.setWeight(QFont.Weight.DemiBold)
         label_font = QFont()
-        label_font.setPointSize(max(8, round(9 * (self._row_height / 20.0))))
+        label_font.setPixelSize(max(8, round(11 * s)))
+        header_font = QFont()
+        header_font.setPixelSize(max(7, round(9 * s)))
 
-        # Position header (a number every tenth column, 1-based).
-        fg_secondary = self._palette.fg_secondary if self._palette else "#94a3b8"
+        palette = self._palette
+        band_color = QColor(palette.bg_secondary) if palette else QColor("#0f172a")
+        border_color = QColor(palette.border) if palette else QColor("#334155")
+        fg = QColor(palette.fg if palette else "#f1f5f9")
+        fg_secondary = QColor(palette.fg_secondary if palette else "#94a3b8")
+
+        total_rows = len(self._rows)
+        total_cols = self.num_columns()
+
+        # Row bands (show through the 1px cell gaps and the label column) + labels.
+        for row in range(total_rows):
+            y = self._header_height + row * self._row_height
+            if row % 2 == 1:
+                painter.fillRect(QRect(0, y, width, self._row_height), band_color)
+            painter.setFont(label_font)
+            painter.setPen(fg)
+            painter.drawText(
+                QRect(0, y, self._label_width - 6, self._row_height),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                self._rows[row][0],
+            )
+
+        # Position header (a number every tenth column, 1-based) + a baseline.
         painter.setFont(header_font)
-        for col in range(self.num_columns()):
+        for col in range(total_cols):
             if (col + 1) % 10 == 0:
                 x = self._label_width + col * self._col_width
-                painter.setPen(QColor(fg_secondary))
+                painter.setPen(fg_secondary)
                 painter.drawText(
-                    QRect(x, 0, self._col_width, self._header_height),
+                    QRect(x, 0, self._col_width, self._header_height - 1),
                     Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
                     str(col + 1),
                 )
+        painter.setPen(border_color)
+        painter.drawLine(0, self._header_height - 1, width, self._header_height - 1)
 
-        total = len(self._rows)
-        for row, (label, seq) in enumerate(self._rows):
-            y = self._header_height + row * self._row_height
-            # Row label (left column).
-            painter.setFont(label_font)
-            painter.setPen(QColor(self._palette.fg if self._palette else "#f1f5f9"))
-            painter.drawText(
-                QRect(0, y, self._label_width - 4, self._row_height),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                label,
-            )
-            # Cells.
-            painter.setFont(cell_font)
+        # Cells: rounded (or plain, for very large grids) with a centred residue.
+        use_rounded = (total_rows * total_cols) <= self._ROUNDED_CELL_LIMIT
+        radius = max(2.0, 3.0 * s)
+        painter.setFont(cell_font)
+        total = total_rows
+        for row in range(total_rows):
+            _label, seq = self._rows[row]
             for col in range(len(seq)):
                 residue = seq[col]
                 distinct = self._distinct[col] if col < len(self._distinct) else 1
@@ -242,7 +286,12 @@ class AlignmentView(QWidget):
                     color = get_alignment_color(residue, scheme, distinct=distinct, total=total)
                     text = alignment_text_color(residue, scheme, distinct=distinct, total=total)
                 rect = self._cell_rect(row, col)
-                painter.fillRect(rect, QColor(color))
+                if use_rounded:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(color))
+                    painter.drawRoundedRect(QRectF(rect), radius, radius)
+                else:
+                    painter.fillRect(rect, QColor(color))
                 painter.setPen(QColor(text))
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, residue)
 
@@ -254,54 +303,85 @@ class AlignmentView(QWidget):
     # ------------------------------------------------------------------
 
     def paintEvent(self, event: Any) -> None:
-        """Blit the cached grid, then draw the selection fade + highlight."""
+        """Fill the background, blit the DPR-aware cached grid, then the overlay."""
         painter = QPainter(self)
+        palette = self._palette
+        bg = palette.bg if palette else "#1e293b"
+        painter.fillRect(self.rect(), QColor(bg))
+
         if not self._rows or self._scheme is None:
+            from primut.gui.theme import scale_factor
+
             painter.setPen(QColor(150, 150, 150))
             font = QFont()
-            font.setPointSize(max(9, round(10 * 1.0)))
+            font.setPixelSize(max(10, round(11 * scale_factor())))
             painter.setFont(font)
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No variants to align")
+            painter.end()
             return
 
         if self._grid_pixmap is None:
             self._render_grid()
-        if self._grid_pixmap is None:
-            painter.end()
-            return
-        painter.drawPixmap(QPoint(0, 0), self._grid_pixmap)
-
-        if self._selected:
-            self._draw_selection(painter)
+        if self._grid_pixmap is not None:
+            painter.drawPixmap(QPoint(0, 0), self._grid_pixmap)
+            if self._selected:
+                self._draw_selection(painter)
         painter.end()
 
     def _draw_selection(self, painter: QPainter) -> None:
-        """Fade the unselected columns and ring the selected ones."""
-        from PySide6.QtGui import QPen
+        """Fade the unselected columns (as contiguous runs) and ring the selected ones."""
+        from primut.gui.theme import scale_factor
 
-        bg = self._palette.bg if self._palette else "#1e293b"
-        accent = self._palette.accent if self._palette else "#3b82f6"
         ncols = self.num_columns()
+        nrows = len(self._rows)
+        if not self._selected or ncols == 0 or nrows == 0:
+            return
+        palette = self._palette
+        bg = palette.bg if palette else "#1e293b"
+        accent = palette.accent if palette else "#3b82f6"
         top = self._header_height
-        bottom = top + len(self._rows) * self._row_height
-        # Fade: a semi-transparent wash over every unselected column. The wash is
-        # a neutral (hueless) tone, so unselected cells keep their shape and
-        # letter but lose most of their hue — visible, but clearly de-emphasised.
+        height = nrows * self._row_height
+
+        # Fade: a semi-transparent neutral (hueless) wash, drawn only over the
+        # unselected runs so the selected columns stay pixel-identical to the
+        # rendered grid. Unselected cells keep their letter and shape but lose
+        # most of their hue — visible, but clearly de-emphasised.
         fade = QColor(bg)
-        fade.setAlpha(150)
-        painter.fillRect(QRect(self._label_width, top, ncols * self._col_width, bottom - top), fade)
-        # Reveal the selected columns at full colour by blitting them from cache,
-        # then ring them with the accent colour.
-        for col in sorted(self._selected):
-            if col >= ncols:
-                continue
+        fade.setAlpha(155)
+        selected = sorted(c for c in self._selected if 0 <= c < ncols)
+        cursor = 0
+        for col in selected:
+            if col > cursor:
+                x = self._label_width + cursor * self._col_width
+                painter.fillRect(QRect(x, top, (col - cursor) * self._col_width, height), fade)
+            cursor = max(cursor, col + 1)
+        if cursor < ncols:
+            x = self._label_width + cursor * self._col_width
+            painter.fillRect(QRect(x, top, (ncols - cursor) * self._col_width, height), fade)
+
+        # Highlight: an accent ring around each selected column + a header chip.
+        s = scale_factor()
+        ring = QPen(QColor(accent), 2)
+        chip = QColor(accent)
+        chip.setAlpha(200)
+        ring_radius = max(2.0, 3.0 * s)
+        chip_radius = max(2.0, 2.0 * s)
+        for col in selected:
             x = self._label_width + col * self._col_width
-            source = QRect(x, top, self._col_width, bottom - top)
-            painter.drawPixmap(source, self._grid_pixmap)  # type: ignore[arg-type]
-            ring = QPen(QColor(accent), 2)
             painter.setPen(ring)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(QRect(x, top, self._col_width, bottom - top))
+            painter.drawRoundedRect(QRectF(x + 1, top + 1, self._col_width - 2, height - 2), ring_radius, ring_radius)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(chip)
+            painter.drawRoundedRect(
+                QRectF(x + 2, 3, self._col_width - 4, self._header_height - 7), chip_radius, chip_radius
+            )
+
+    def deviceChangeEvent(self, event: Any) -> None:
+        """Invalidate the cache when the device-pixel-ratio changes (HiDPI)."""
+        self._grid_pixmap = None
+        self.update()
+        super().deviceChangeEvent(event)  # type: ignore[misc]  # real QWidget virtual, absent from PySide6 stubs
 
     # ------------------------------------------------------------------
     # Interaction
