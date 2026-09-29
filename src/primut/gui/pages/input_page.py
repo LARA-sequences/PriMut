@@ -127,6 +127,40 @@ class InputPage(ScrollableFrame):
         source_layout.addStretch(1)
         layout.addWidget(source)
 
+        # Start from a sequence already in the database (a constructed variant or
+        # a saved WT sequence): its DNA becomes the template for a *new* mutation
+        # series, so the user can build further mutations on top of an existing
+        # construct without re-entering or re-fetching the sequence.
+        db_seq = QWidget()
+        db_seq_layout = QHBoxLayout(db_seq)
+        db_seq_layout.setContentsMargins(0, 4, 0, 0)
+        db_seq_layout.setSpacing(8)
+        db_seq_label = QLabel("Start from saved sequence")
+        db_seq_label.setStyleSheet(f"color: {palette.fg};")
+        db_seq_layout.addWidget(db_seq_label)
+        self._db_sequences_combo = QComboBox()
+        self._db_sequences_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._db_sequences_combo.setToolTip(
+            "A sequence stored in the database (a databank variant or a saved WT sequence) "
+            "whose DNA can be loaded as the template for a new mutation series."
+        )
+        db_seq_layout.addWidget(self._db_sequences_combo, 1)
+        use_btn = QPushButton("Use as template")
+        use_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        use_btn.setToolTip(
+            "Load the selected sequence's DNA into the box above as the starting template "
+            "for a new mutation series (the previous sequence's variants are committed first)."
+        )
+        use_btn.clicked.connect(self._use_db_sequence)
+        db_seq_layout.addWidget(use_btn)
+        refresh_db_btn = QPushButton("Refresh")
+        refresh_db_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        refresh_db_btn.setToolTip("Reload the list of sequences stored in the database")
+        refresh_db_btn.clicked.connect(self._refresh_db_sequences)
+        db_seq_layout.addWidget(refresh_db_btn)
+        layout.addWidget(db_seq)
+        self._refresh_db_sequences()
+
         # Sequence view: coloured, clickable boxes. Hidden until a sequence is
         # loaded / fetched, then shown automatically.
         self._sequence_view = SequenceView()
@@ -288,6 +322,93 @@ class InputPage(ScrollableFrame):
             _work,
             lambda seq: self._apply_sequence(str(seq), source=f"{name}", new_sequence_name=name, keep_identifiers=True),
             lambda exc: self._status_label.setText(f"Fetch failed: {exc}"),
+        )
+
+    # ------------------------------------------------------------------
+    # Re-use a sequence already in the database as a starting template
+    # ------------------------------------------------------------------
+
+    def _refresh_db_sequences(self) -> None:
+        """
+        Populate the "Start from saved sequence" combo from the database.
+
+        Lists every constructed variant (databank) that has a stored DNA, grouped
+        by project, followed by any saved wild-type sequences. Each entry's
+        display text carries the label, its project (for variants), and its
+        mutations (for variants) so the user can pick the right construct.
+
+        :return: None.
+        """
+        from primut.io import databank_io, wt_io
+
+        engine = self._app.engine
+        current = self._db_sequences_combo.currentText()
+        self._db_sequence_entries: list[dict[str, str]] = []
+        self._db_sequences_combo.blockSignals(True)
+        self._db_sequences_combo.clear()
+        try:
+            variants = [v for v in databank_io.search_variants(engine, "") if v.dna]
+            variants.sort(key=lambda v: (v.project or "", v.label))
+            for v in variants:
+                dna = v.dna
+                if not dna:
+                    continue
+                project = v.project or "no project"
+                display = f"{v.label}   ·   {project}   ·   {v.mutations or 'no mutations'}"
+                self._db_sequences_combo.addItem(display)
+                self._db_sequence_entries.append(
+                    {"display": display, "dna": dna, "name": v.label, "project": v.project or ""}
+                )
+            wt_sequences = wt_io.load_wt_sequences(engine)
+            wt_sequences.sort(key=lambda s: s.name)
+            for wt in wt_sequences:
+                if not wt.dna:
+                    continue
+                display = f"{wt.name}   (WT)"
+                self._db_sequences_combo.addItem(display)
+                self._db_sequence_entries.append({"display": display, "dna": wt.dna, "name": wt.name, "project": ""})
+        except Exception as exc:
+            self._db_sequences_combo.blockSignals(False)
+            self._status_label.setText(f"Could not list database sequences: {exc}")
+            return
+        # Keep a sensible default selection: the first entry, or restore the
+        # previous choice if it is still present.
+        if current and any(e["display"] == current for e in self._db_sequence_entries):
+            self._db_sequences_combo.setCurrentText(current)
+        elif self._db_sequence_entries:
+            self._db_sequences_combo.setCurrentIndex(0)
+        else:
+            self._db_sequences_combo.addItem("(no sequences stored yet)")
+        self._db_sequences_combo.blockSignals(False)
+
+    def _use_db_sequence(self) -> None:
+        """
+        Load the selected database sequence's DNA as the template for a new series.
+
+        The chosen sequence's DNA is loaded through :meth:`_apply_sequence` (the
+        same path as upload / fetch), which commits any variants belonging to the
+        previously loaded sequence, then loads the new DNA and defaults the prefix
+        and project. If the source was a databank variant, the Project field is set
+        to the source's project so the new series is grouped with it.
+
+        :return: None.
+        """
+        index = self._db_sequences_combo.currentIndex()
+        if index < 0 or index >= len(getattr(self, "_db_sequence_entries", [])):
+            self._status_label.setText("No database sequence selected.")
+            return
+        entry = self._db_sequence_entries[index]
+        dna = entry["dna"]
+        if not dna:
+            self._status_label.setText(f"No DNA stored for {entry['name']!r}; nothing to load.")
+            return
+        self._apply_sequence(dna, source=f"database {entry['name']}", new_sequence_name=entry["name"])
+        # Group the new series under the source variant's project, if it has one.
+        if entry.get("project") and self._project_edit.text().strip() != entry["project"]:
+            self._project_edit.setText(entry["project"])
+        self._status_label.setText(
+            f"Loaded {entry['name']!r} from the database as the starting template — "
+            f"add new mutations to build a series on top of it."
         )
 
     def _apply_sequence(

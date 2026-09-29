@@ -221,6 +221,83 @@ def test_input_page_fetch_requires_an_id(app_instance, qapp) -> None:
     assert "Enter" in page._status_label.text() or "PDB" in page._status_label.text()
 
 
+def test_input_page_lists_database_sequences(app_instance, qapp) -> None:
+    """The 'Start from saved sequence' combo lists stored variants + WT sequences."""
+    from primut.gui.pages.input_page import InputPage
+    from primut.io import databank_io, wt_io
+
+    engine = app_instance.engine
+    # Seed a databank variant (with DNA) and a saved WT sequence.
+    databank_io.add_variant(engine, "4HHB-03", "K2N,K3N", dna="ATGAAG" * 20, wt_label="4HHB", project="4HHB")
+    wt_io.add_wt_sequence(engine, "MYWT", dna="ATGAAA" * 20, protein="MK")
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._refresh_db_sequences()
+    qapp.processEvents()
+    items = [page._db_sequences_combo.itemText(i) for i in range(page._db_sequences_combo.count())]
+    assert any("4HHB-03" in item for item in items)
+    assert any("MYWT" in item for item in items)
+    # The variant entry carries its project and mutations.
+    assert any("4HHB-03" in item and "4HHB" in item and "K2N,K3N" in item for item in items)
+
+
+def test_input_page_use_db_sequence_loads_dna_as_template(app_instance, qapp) -> None:
+    """'Use as template' loads the selected sequence's DNA and sets name + project."""
+    from primut.gui.pages.input_page import InputPage
+    from primut.io import databank_io
+
+    engine = app_instance.engine
+    dna = "ATG" + "AAG" * 30 + "TAA"
+    databank_io.add_variant(engine, "4HHB-03", "K2N,K3N", dna=dna, wt_label="4HHB", project="4HHB")
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._refresh_db_sequences()
+    # Select the 4HHB-03 entry.
+    for i in range(page._db_sequences_combo.count()):
+        if "4HHB-03" in page._db_sequences_combo.itemText(i):
+            page._db_sequences_combo.setCurrentIndex(i)
+            break
+    page._use_db_sequence()
+    qapp.processEvents()
+    # The variant's DNA becomes the template in the box.
+    assert page._dna_box.get_content() == dna
+    # The sequence is named after the source variant, and the series is grouped
+    # under the source variant's project.
+    assert page._current_sequence_name == "4HHB-03"
+    assert page._project_edit.text().strip() == "4HHB"
+
+
+def test_input_page_use_db_sequence_commits_previous_on_rollover(app_instance, qapp) -> None:
+    """Loading a DB sequence commits the previously loaded sequence's variants."""
+    from primut.gui.pages.input_page import InputPage
+    from primut.io import databank_io
+
+    engine = app_instance.engine
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # Load a first sequence and give it a target mutation.
+    page._apply_sequence("ATG" + "AAG" * 30 + "TAA", source="first", new_sequence_name="FIRST")
+    qapp.processEvents()
+    page._mutations_box.set_content("K10R")
+    qapp.processEvents()
+    # Now start from a stored database sequence.
+    other_dna = "ATG" + "AAA" * 30 + "TAA"
+    databank_io.add_variant(engine, "OLD-01", "K5N", dna=other_dna, wt_label="OLD", project="OLD")
+    page._refresh_db_sequences()
+    for i in range(page._db_sequences_combo.count()):
+        if "OLD-01" in page._db_sequences_combo.itemText(i):
+            page._db_sequences_combo.setCurrentIndex(i)
+            break
+    page._use_db_sequence()
+    qapp.processEvents()
+    # The previous sequence's variant was committed under its name...
+    bank = databank_io.load_databank(engine)
+    assert any(label.startswith("FIRST-") and bank[label] == "K10R" for label in bank)
+    # ...and the box now holds the database sequence's DNA as the new template.
+    assert page._dna_box.get_content() == other_dna
+    assert page._current_sequence_name == "OLD-01"
+
+
 def test_settings_page_has_translation_table_combo(app_instance) -> None:
     """The Settings page offers a genetic-code table selector."""
     from primut.gui.pages.settings_page import SettingsPage
