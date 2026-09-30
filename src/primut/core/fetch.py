@@ -1,20 +1,25 @@
 """
-Sequence retrieval from public databases via BioPython.
+Sequence retrieval from public databases.
 
-Two retrieval paths are supported:
+Three retrieval paths are supported:
 
 - **PDB** (Protein Data Bank) — fetch a structure by PDB code, extract the
   polypeptide chain sequences using ``Bio.PDB``.
 - **UniProt** — fetch a Swiss-Prot (UniProtKB/Swiss-Prot) entry by accession and
   extract the protein sequence from the raw flat-file, using ``Bio.ExPASy``.
+- **UniParc** — fetch a protein sequence by UniProt accession via the UniParc REST
+  API (``https://www.uniparc.org/api/sequences``), which returns JSON. UniParc is
+  the curated protein-sequence archive that underlies UniProt, so it is an
+  independent (and often more permissive) way to retrieve the same sequence.
 
-Both functions perform network I/O and raise :class:`OSError` (or a Biopython
-exception) on failure. Callers (the GUI) run them on a background worker thread so
-the UI never blocks.
+All functions perform network I/O and raise :class:`OSError` (or a Biopython /
+:class:`ValueError` exception) on failure. Callers (the GUI) run them on a
+background worker thread so the UI never blocks.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 import urllib.request
@@ -26,6 +31,9 @@ from Bio.PDB.Polypeptide import PPBuilder
 
 #: Base URL for downloading PDB files from the RCSB.
 _RCSB_URL = "https://files.rcsb.org/download/{code}.pdb"
+
+#: Base URL for the UniParc REST sequence API.
+_UNIPARC_URL = "https://www.uniparc.org/api/sequences"
 
 #: Default network timeout (seconds) for fetch operations.
 _DEFAULT_TIMEOUT = 30
@@ -149,3 +157,67 @@ def _parse_uniprot_sq(flatfile: str) -> str:
     if not seq_chars:
         raise ValueError("UniProt entry has an empty sequence.")
     return "".join(seq_chars[:length])
+
+
+def fetch_uniparc_sequence(accession: str, timeout: int = _DEFAULT_TIMEOUT) -> str:
+    """
+    Fetch a protein sequence by UniProt accession via the UniParc REST API.
+
+    UniParc is the curated protein-sequence archive that underlies UniProt. The
+    sequence is retrieved from the UniParc REST endpoint
+    (``https://www.uniparc.org/api/sequences``) using the ``accession`` query
+    parameter; the JSON response is a list of sequences, each carrying an
+    ``accession`` and a ``seq`` (one-letter sequence) field.
+
+    :param accession: the UniProt accession (e.g. ``"P68871"``).
+    :param timeout: network timeout in seconds.
+    :return: the one-letter protein sequence.
+    :raises ValueError: if the accession is empty or no sequence is returned.
+    :raises OSError: if the network request fails.
+    """
+    acc = accession.strip().upper()
+    if not acc:
+        raise ValueError("UniParc accession is empty.")
+    url = f"{_UNIPARC_URL}?accession={acc}&format=json"
+    if not url.startswith("https://"):
+        raise ValueError("UniParc fetch URL must use https.")
+    with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 - fixed https://host
+        payload = response.read().decode("utf-8", errors="replace")
+    return _parse_uniparc_response(payload, acc)
+
+
+def _parse_uniparc_response(payload: str, accession: str) -> str:
+    """
+    Extract a protein sequence from a UniParc REST JSON response.
+
+    The UniParc sequence endpoint returns a JSON array; each entry has an
+    ``accession`` and a ``seq`` field. The entry matching the requested accession
+    (or the first one, if the match is ambiguous) is used.
+
+    :param payload: the raw JSON text.
+    :param accession: the UniProt accession that was requested (for matching).
+    :return: the one-letter protein sequence.
+    :raises ValueError: if the payload is not valid JSON, contains no sequence, or
+         the requested accession is not present.
+    """
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"UniParc response is not valid JSON: {exc}") from exc
+    if not isinstance(data, list) or not data:
+        raise ValueError(f"UniParc returned no sequences for {accession!r}.")
+    entries = [item for item in data if isinstance(item, dict)]
+    if not entries:
+        raise ValueError(f"UniParc returned no usable sequences for {accession!r}.")
+
+    # Prefer the entry whose accession matches the requested one (case-insensitive,
+    # ignoring any trailing database suffix such as ``.1`` or ``_isoform_2``).
+    def _acc_key(item: dict[str, Any]) -> str:
+        return str(item.get("accession", "")).split(".")[0].split("_")[0].upper()
+
+    match = next((item for item in entries if _acc_key(item) == accession), None)
+    chosen = match if match is not None else entries[0]
+    seq = str(chosen.get("seq", "")).strip()
+    if not seq:
+        raise ValueError(f"UniParc entry for {accession!r} has an empty sequence.")
+    return seq

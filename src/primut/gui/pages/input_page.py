@@ -64,7 +64,7 @@ class InputPage(ScrollableFrame):
         self._prefix_depth = 0  # re-entrancy guard for programmatic prefix edits
         self._last_dna = ""  # the WT sequence currently represented in the box
         self._current_sequence_name: str | None = None  # name of that sequence
-        self._prefix_source: str | None = None  # "pdb" | "uniprot" | None (manual)
+        self._prefix_source: str | None = None  # "pdb" | "uniprot" | "uniparc" | None (manual)
         # Plasmid state for gene-insertion primer design.
         self._plasmid: Plasmid | None = None  # parsed plasmid (None until uploaded)
         self._insertion_position: int | None = None  # 0-based insertion point on the plasmid
@@ -124,9 +124,18 @@ class InputPage(ScrollableFrame):
         self._uniprot_edit.textChanged.connect(self._on_identifier_changed)
         source_layout.addWidget(self._uniprot_edit)
 
+        uniparc_label = QLabel("UniParc")
+        uniparc_label.setStyleSheet(f"color: {palette.fg};")
+        source_layout.addWidget(uniparc_label)
+        self._uniparc_edit = QLineEdit()
+        self._uniparc_edit.setPlaceholderText("UniProt ID, e.g. P68871")
+        self._uniparc_edit.setFixedWidth(round(100 * s))
+        self._uniparc_edit.textChanged.connect(self._on_identifier_changed)
+        source_layout.addWidget(self._uniparc_edit)
+
         fetch_btn = QPushButton("Fetch")
         fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        fetch_btn.setToolTip("Retrieve the sequence from the RCSB (PDB) or UniProt")
+        fetch_btn.setToolTip("Retrieve the sequence from the RCSB (PDB), UniProt, or UniParc")
         fetch_btn.clicked.connect(self._fetch_sequence)
         source_layout.addWidget(fetch_btn)
         source_layout.addStretch(1)
@@ -227,6 +236,62 @@ class InputPage(ScrollableFrame):
         self._mutations_box = PlaceholderTextEdit(placeholder="N123G,L58A\nK2N")
         self._mutations_box.setFixedHeight(round(120 * s))
         layout.addWidget(self._mutations_box)
+
+        # Mutation extractor: align a variant protein FASTA against a WT sequence
+        # and add the extracted mutations to the list above (one variant per line).
+        extract = QWidget()
+        extract_layout = QVBoxLayout(extract)
+        extract_layout.setContentsMargins(round(8 * s), round(6 * s), round(8 * s), round(6 * s))
+        extract_layout.setSpacing(4)
+        extract.setStyleSheet(
+            f"background: {palette.bg_secondary}; border: 1px solid {palette.border}; border-radius: 6px;"
+        )
+        ext_title = QLabel("Extract mutations from a variant FASTA")
+        ext_title.setStyleSheet(f"color: {palette.fg}; font-weight: bold;")
+        extract_layout.addWidget(ext_title)
+
+        ext_row = QWidget()
+        ext_row_layout = QHBoxLayout(ext_row)
+        ext_row_layout.setContentsMargins(0, 0, 0, 0)
+        ext_row_layout.setSpacing(8)
+        ext_row_layout.addWidget(QLabel("WT sequence:"))
+        self._extract_wt_combo = QComboBox()
+        self._extract_wt_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._extract_wt_combo.setToolTip(
+            "The wild-type sequence the variant FASTA is aligned against (from the box above or the database)."
+        )
+        ext_row_layout.addWidget(self._extract_wt_combo, 1)
+        refresh_ext_btn = QPushButton("Refresh")
+        refresh_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        refresh_ext_btn.setToolTip("Reload the list of usable wild-type sequences")
+        refresh_ext_btn.clicked.connect(self._refresh_extract_sequences)
+        ext_row_layout.addWidget(refresh_ext_btn)
+        extract_layout.addWidget(ext_row)
+
+        ext_fasta_row = QWidget()
+        ext_fasta_row_layout = QHBoxLayout(ext_fasta_row)
+        ext_fasta_row_layout.setContentsMargins(0, 0, 0, 0)
+        ext_fasta_row_layout.setSpacing(8)
+        ext_fasta_row_layout.addWidget(QLabel("Variant FASTA:"))
+        self._extract_fasta_edit = QLineEdit()
+        self._extract_fasta_edit.setPlaceholderText("Path to the variant protein FASTA (one or more sequences)")
+        ext_fasta_row_layout.addWidget(self._extract_fasta_edit, 1)
+        choose_ext_btn = QPushButton("Choose FASTA")
+        choose_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        choose_ext_btn.clicked.connect(self._choose_extract_fasta)
+        ext_fasta_row_layout.addWidget(choose_ext_btn)
+        extract_ext_btn = QPushButton("Extract & add")
+        extract_ext_btn.setProperty("role", "primary")
+        extract_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        extract_ext_btn.setToolTip(
+            "Align each variant FASTA sequence against the WT and add the extracted "
+            "mutations to the list above (one variant per line)."
+        )
+        extract_ext_btn.clicked.connect(self._extract_and_add)
+        ext_fasta_row_layout.addWidget(extract_ext_btn)
+        extract_layout.addWidget(ext_fasta_row)
+        layout.addWidget(extract)
+        self._refresh_extract_sequences()
 
         # Parameters
         params = QWidget()
@@ -338,13 +403,14 @@ class InputPage(ScrollableFrame):
         self._apply_sequence(raw, source=f"file {Path(path).name}")
 
     def _fetch_sequence(self) -> None:
-        """Fetch a sequence from the PDB code or UniProt accession (background)."""
-        from primut.core.fetch import fetch_pdb_sequences, fetch_uniprot_sequence
+        """Fetch a sequence from the PDB code, UniProt, or UniParc (background)."""
+        from primut.core.fetch import fetch_pdb_sequences, fetch_uniparc_sequence, fetch_uniprot_sequence
 
         pdb_code = self._pdb_edit.text().strip()
         accession = self._uniprot_edit.text().strip()
-        if not pdb_code and not accession:
-            self._status_label.setText("Enter a PDB code or a UniProt accession first.")
+        uniparc = self._uniparc_edit.text().strip()
+        if not pdb_code and not accession and not uniparc:
+            self._status_label.setText("Enter a PDB code, a UniProt accession, or a UniParc ID first.")
             return
         self._status_label.setText("Fetching sequence…")
         self.update()
@@ -356,9 +422,11 @@ class InputPage(ScrollableFrame):
                     raise RuntimeError(f"No polypeptide chains found for PDB {pdb_code!r}.")
                 # Return the longest chain (the main polypeptide).
                 return max(sequences, key=len)
-            return fetch_uniprot_sequence(accession)
+            if accession:
+                return fetch_uniprot_sequence(accession)
+            return fetch_uniparc_sequence(uniparc)
 
-        name = pdb_code or accession
+        name = pdb_code or accession or uniparc
         self._app._run_in_background(
             _work,
             lambda seq: self._apply_sequence(str(seq), source=f"{name}", new_sequence_name=name, keep_identifiers=True),
@@ -655,7 +723,13 @@ class InputPage(ScrollableFrame):
         if not self._prefix_edit.text().strip():
             default = self._default_prefix()
             if default:
-                self._set_prefix(default, "pdb" if self._sanitize_name(self._pdb_edit.text()) else "uniprot")
+                if self._sanitize_name(self._pdb_edit.text()):
+                    source = "pdb"
+                elif self._sanitize_name(self._uniprot_edit.text()):
+                    source = "uniprot"
+                else:
+                    source = "uniparc"
+                self._set_prefix(default, source)
         self._maybe_set_project_name()
 
     def _show_sequence_view(self, sequence: str, is_protein: bool) -> None:
@@ -675,23 +749,44 @@ class InputPage(ScrollableFrame):
 
     def _on_mutation_selected(self, mutation: str) -> None:
         """
-        Add a mutation picked in the sequence view to the current variant.
+        Add a mutation picked in the sequence view to the current variant line.
 
-        The mutation is appended (comma-separated) to the last non-empty line —
-        i.e. the variant currently being built — so several mutations accumulate
-        on one line. A new line is only started when the box is empty or the last
-        line is blank.
+        The mutation is appended (comma-separated) to the last line of the box —
+        the variant currently being built — so several mutations accumulate on one
+        line. If that last line is a blank "new variant" line, the mutation starts
+        it; otherwise it is appended to the last line's existing mutations. Picking
+        a mutation therefore never merges into the *previous* variant line.
 
         :param mutation: the mutation string (e.g. ``"A123B"``).
         """
-        lines = self._variant_lines()
-        if lines:
-            lines[-1] = f"{lines[-1]},{mutation}"
-            self._mutations_box.set_content("\n".join(lines))
-            self._status_label.setText(f"Added mutation {mutation} to variant {len(lines)}.")
+        # Use the raw block structure (a blank "new variant" line is preserved as
+        # a trailing empty entry), not the stripped content.
+        blocks = self._raw_lines()
+        if not blocks or blocks[-1]:
+            # No pending blank line: append to the last (non-blank) variant line,
+            # or start the first line if the box is empty.
+            if blocks:
+                blocks[-1] = f"{blocks[-1]},{mutation}"
+            else:
+                blocks = [mutation]
         else:
-            self._mutations_box.set_content(mutation)
-            self._status_label.setText(f"Added mutation {mutation}.")
+            # A blank "new variant" line is pending: start it with this mutation.
+            blocks[-1] = mutation
+        self._mutations_box.set_content("\n".join(blocks))
+        self._mutations_box.moveCursor(QTextCursor.MoveOperation.End)
+        self._status_label.setText(f"Added mutation {mutation} to variant {len(self._variant_lines())}.")
+
+    def _raw_lines(self) -> list[str]:
+        """
+        Return the full line structure of the mutations box (rstripped).
+
+        Unlike :meth:`_variant_lines`, this preserves a trailing blank "new
+        variant" line (a line the user has started but not yet filled), so the
+        block structure matches what the cursor sees.
+
+        :return: list of lines (last may be ``""``).
+        """
+        return [line.rstrip() for line in self._mutations_box.toPlainText().split("\n")]
 
     def _variant_lines(self) -> list[str]:
         """
@@ -699,20 +794,145 @@ class InputPage(ScrollableFrame):
 
         :return: list of variant lines, each holding comma-separated mutations.
         """
-        content = self._mutations_box.get_content()
-        lines = [line.rstrip() for line in content.splitlines()] if content else []
+        lines = self._raw_lines()
         while lines and not lines[-1]:
             lines.pop()
         return lines
 
     def _add_variant_line(self) -> None:
         """Add a new (empty) variant line and place the cursor on it."""
-        lines = self._variant_lines()
-        lines.append("")
-        self._mutations_box.set_content("\n".join(lines))
+        text = self._mutations_box.toPlainText()
+        blocks = text.split("\n")
+        # Collapse any existing trailing blank line(s) so a repeated click does not
+        # stack empty lines; then add exactly one fresh variant line.
+        while blocks and not blocks[-1]:
+            blocks.pop()
+        blocks.append("")
+        self._mutations_box.set_content("\n".join(blocks))
         self._mutations_box.moveCursor(QTextCursor.MoveOperation.End)
         self._mutations_box.setFocus()
         self._status_label.setText("Added a new variant line — enter its mutations (comma-separated).")
+
+    # ------------------------------------------------------------------
+    # Mutation extraction (align a variant FASTA against a WT sequence)
+    # ------------------------------------------------------------------
+
+    def _refresh_extract_sequences(self) -> None:
+        """
+        Populate the extractor's WT-sequence combo.
+
+        The first entry is the sequence currently loaded in the DNA box (if any);
+        the remaining entries are the protein sequences stored in the database
+        (constructed variants with a DNA, then saved WT sequences).
+
+        :return: None.
+        """
+        from primut.io import databank_io, wt_io
+
+        current = self._extract_wt_combo.currentText()
+        self._extract_entries: list[dict[str, str]] = []
+        self._extract_wt_combo.blockSignals(True)
+        self._extract_wt_combo.clear()
+
+        # The sequence currently in the DNA box is the natural reference.
+        box_seq = self._dna_box.get_content().strip()
+        if box_seq:
+            display = "(current sequence in the box)"
+            self._extract_wt_combo.addItem(display)
+            self._extract_entries.append({"display": display, "seq": box_seq})
+
+        engine = self._app.engine
+        try:
+            table = int(self._app.config_manager.get_config().translation_table)
+            # Constructed variants that carry a DNA, then saved WT sequences.
+            for v in databank_io.search_variants(engine, ""):
+                if not v.dna:
+                    continue
+                protein = _dna_to_protein(v.dna, table)
+                if not protein:
+                    continue
+                display = f"{v.label}   ·   {v.project or 'no project'}"
+                self._extract_wt_combo.addItem(display)
+                self._extract_entries.append({"display": display, "seq": protein})
+            for wt in wt_io.load_wt_sequences(engine):
+                if not wt.dna:
+                    continue
+                protein = _dna_to_protein(wt.dna, table)
+                if not protein:
+                    continue
+                display = f"{wt.name}   (WT)"
+                self._extract_wt_combo.addItem(display)
+                self._extract_entries.append({"display": display, "seq": protein})
+        except Exception as exc:
+            self._extract_wt_combo.blockSignals(False)
+            self._status_label.setText(f"Could not list wild-type sequences: {exc}")
+            return
+
+        if current and any(e["display"] == current for e in self._extract_entries):
+            self._extract_wt_combo.setCurrentText(current)
+        elif self._extract_entries:
+            self._extract_wt_combo.setCurrentIndex(0)
+        else:
+            self._extract_wt_combo.addItem("(no wild-type sequence available)")
+        self._extract_wt_combo.blockSignals(False)
+
+    def _choose_extract_fasta(self) -> None:
+        """Open a file picker for the variant protein FASTA."""
+        path, _ = QFileDialog.getOpenFileName(self, "Choose Variant FASTA", "", "FASTA (*.fasta *.fa)")
+        if path:
+            self._extract_fasta_edit.setText(path)
+
+    def _extract_and_add(self) -> None:
+        """
+        Align each variant FASTA sequence against the chosen WT and add the extracted mutations.
+
+        Each variant FASTA record is aligned against the chosen wild-type sequence;
+        the detected mutations are appended to the mutations box, one variant per
+        line (comma-separated within a variant).
+
+        :return: None.
+        """
+        from primut.core.alignment import find_mutations_from_alignment
+        from primut.io.fasta import read_fasta
+
+        index = self._extract_wt_combo.currentIndex()
+        if index < 0 or index >= len(self._extract_entries):
+            self._status_label.setText("Choose a wild-type sequence first.")
+            return
+        wt_seq = self._extract_entries[index]["seq"]
+        fasta_path = self._extract_fasta_edit.text().strip()
+        if not wt_seq:
+            self._status_label.setText("The chosen wild-type sequence is empty.")
+            return
+        if not fasta_path:
+            self._status_label.setText("Choose a variant FASTA file first.")
+            return
+        try:
+            records = read_fasta(fasta_path)
+        except Exception as exc:
+            self._status_label.setText(f"Could not read the variant FASTA: {exc}")
+            return
+        if not records:
+            self._status_label.setText("The variant FASTA contains no sequences.")
+            return
+
+        new_lines: list[str] = []
+        total = 0
+        for _header, variant_seq in records:
+            mutations, _identity, _n = find_mutations_from_alignment(wt_seq, variant_seq)
+            if mutations:
+                new_lines.append(",".join(mutations))
+                total += len(mutations)
+        if not new_lines:
+            self._status_label.setText("No mutations detected (the variant matches the wild type).")
+            return
+
+        existing = self._variant_lines()
+        combined = existing + new_lines
+        self._mutations_box.set_content("\n".join(combined))
+        self._status_label.setText(
+            f"Extracted {total} mutation(s) across {len(new_lines)} variant(s) and added them to the list."
+        )
 
     # ------------------------------------------------------------------
     # Sequence identity, default prefix, and variant committing
@@ -771,9 +991,10 @@ class InputPage(ScrollableFrame):
 
     def _default_prefix(self) -> str:
         """
-        Return the default variant prefix from the entered PDB code / UniProt ID.
+        Return the default variant prefix from the entered PDB / UniProt / UniParc ID.
 
-        :return: ``"<PDB>-"`` or ``"<UniProt>-"`` (PDB preferred), or ``""`` if neither.
+        :return: ``"<PDB>-"``, ``"<UniProt>-"``, or ``"<UniParc>-"`` (PDB preferred),
+            or ``""`` if none.
         """
         pdb = self._sanitize_name(self._pdb_edit.text())
         if pdb:
@@ -781,6 +1002,9 @@ class InputPage(ScrollableFrame):
         acc = self._sanitize_name(self._uniprot_edit.text())
         if acc:
             return f"{acc}-"
+        up = self._sanitize_name(self._uniparc_edit.text())
+        if up:
+            return f"{up}-"
         return ""
 
     def _set_prefix(self, text: str, source: str | None) -> None:
@@ -788,7 +1012,7 @@ class InputPage(ScrollableFrame):
         Set the variant prefix programmatically (without tripping the edit hook).
 
         :param text: the prefix text.
-        :param source: ``"pdb"``, ``"uniprot"``, or ``None`` for a manual value.
+        :param source: ``"pdb"``, ``"uniprot"``, ``"uniparc"``, or ``None`` for a manual value.
         """
         self._prefix_depth += 1
         try:
@@ -804,15 +1028,16 @@ class InputPage(ScrollableFrame):
         self._prefix_source = None
 
     def _on_identifier_changed(self) -> None:
-        """Keep the prefix in sync with the PDB code / UniProt ID while following."""
+        """Keep the prefix in sync with the PDB / UniProt / UniParc ID while following."""
         pdb = self._sanitize_name(self._pdb_edit.text())
         acc = self._sanitize_name(self._uniprot_edit.text())
-        desired = f"{pdb}-" if pdb else (f"{acc}-" if acc else "")
+        up = self._sanitize_name(self._uniparc_edit.text())
+        desired = f"{pdb}-" if pdb else (f"{acc}-" if acc else (f"{up}-" if up else ""))
         if desired:
-            following = self._prefix_source in ("pdb", "uniprot")
+            following = self._prefix_source in ("pdb", "uniprot", "uniparc")
             if following or not self._prefix_edit.text().strip():
-                self._set_prefix(desired, "pdb" if pdb else "uniprot")
-        elif self._prefix_source in ("pdb", "uniprot"):
+                self._set_prefix(desired, "pdb" if pdb else ("uniprot" if acc else "uniparc"))
+        elif self._prefix_source in ("pdb", "uniprot", "uniparc"):
             # The identifier was cleared; stop following (leave the text as-is).
             self._prefix_source = None
 
@@ -1196,3 +1421,23 @@ class InputPage(ScrollableFrame):
             self._status_label.setText("Undone.")
         else:
             self._status_label.setText("Nothing to undo.")
+
+
+def _dna_to_protein(dna: str, table: int) -> str:
+    """
+    Translate a DNA sequence to protein (best effort, for the extractor's WT list).
+
+    :param dna: the DNA sequence (may carry a FASTA header / whitespace).
+    :param table: the genetic-code table number.
+    :return: the one-letter protein sequence, or ``""`` if it is not DNA or the
+        translation fails.
+    """
+    from primut.core.sequence import detect_sequence_type, sanitize_sequence, translate_dna_to_protein
+
+    clean = sanitize_sequence(dna, alphabet="ACGT")
+    if not clean or detect_sequence_type(clean) != "nucleotide":
+        return ""
+    try:
+        return translate_dna_to_protein(clean, table=table)
+    except ValueError:
+        return ""

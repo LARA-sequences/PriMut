@@ -523,6 +523,76 @@ def test_input_page_mutation_added_to_box(app_instance, qapp) -> None:
     assert "M1K" in page._mutations_box.get_content()
 
 
+def test_input_page_has_uniparc_input(app_instance) -> None:
+    """The User Input page exposes a UniParc sequence-source field."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    assert hasattr(page, "_uniparc_edit")
+    # Typing a UniParc ID drives the default variant prefix.
+    page._uniparc_edit.setText("P68871")
+    assert page._default_prefix() == "P68871-"
+
+
+def test_input_page_new_variant_keeps_rows(app_instance, qapp) -> None:
+    """'New variant' adds a line; subsequent mutations land on the new line, not the previous."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # Two mutations on the first variant.
+    page._mutations_box.set_content("N123G,L58A")
+    page._add_variant_line()
+    qapp.processEvents()
+    assert page._raw_lines() == ["N123G,L58A", ""]
+    # A mutation picked after starting a new variant must start the new (blank)
+    # line rather than being merged into the previous variant.
+    page._on_mutation_selected("K49R")
+    qapp.processEvents()
+    assert page._raw_lines() == ["N123G,L58A", "K49R"]
+    # Further mutations on the same new variant accumulate on that same line.
+    page._on_mutation_selected("E2K")
+    qapp.processEvents()
+    assert page._raw_lines() == ["N123G,L58A", "K49R,E2K"]
+    # Repeated 'New variant' clicks do not stack empty lines.
+    page._add_variant_line()
+    page._add_variant_line()
+    qapp.processEvents()
+    assert page._raw_lines() == ["N123G,L58A", "K49R,E2K", ""]
+
+
+def test_input_page_extract_and_add_to_mutations(app_instance, qapp, tmp_path) -> None:
+    """Extracting a variant FASTA against the WT appends one line per variant."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # Load a WT protein into the box (the extractor's default reference).
+    # Positions: 1=M 2=V 3=L 4=S 5=P ... 9=K 10=N 11=V
+    wt = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSH"
+    page._apply_sequence(wt, source="test")
+    qapp.processEvents()
+    page._refresh_extract_sequences()
+    qapp.processEvents()
+    # A variant FASTA with two sequences, each differing from the WT at one site
+    # (real amino-acid substitutions so BLOSUM62 alignment is unambiguous).
+    var1 = wt[:4] + "A" + wt[5:]  # position 5: P -> A
+    var2 = wt[:9] + "K" + wt[10:]  # position 10: N -> K
+    fasta = tmp_path / "variants.fasta"
+    fasta.write_text(f">var1\n{var1}\n>var2\n{var2}\n", encoding="utf-8")
+    page._extract_fasta_edit.setText(str(fasta))
+    # The current box sequence must be the selected reference.
+    assert page._extract_entries[0]["seq"] == wt
+    page._extract_and_add()
+    qapp.processEvents()
+    lines = [ln for ln in page._raw_lines() if ln]
+    # One line per variant; each line holds the single detected mutation.
+    assert len(lines) == 2
+    assert lines[0] == "P5A"  # ref residue P, position 5, variant A
+    assert lines[1] == "N10K"  # ref residue N, position 10, variant K
+
+
 def test_help_panel_exists_and_starts_collapsed(app_instance) -> None:
     """Every page shares a top-right '?' button and a collapsible help panel."""
     assert app_instance._help_button is not None

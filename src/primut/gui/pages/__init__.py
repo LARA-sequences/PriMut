@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from primut.gui.pages.databank_page import DatabankPage
 from primut.gui.pages.input_page import InputPage
-from primut.gui.pages.mutation_extractor_page import MutationExtractorPage
 from primut.gui.pages.mutation_failure_page import MutationFailurePage
 from primut.gui.pages.plasmid_page import PlasmidPage
 from primut.gui.pages.primer_page import PrimerPage
@@ -25,7 +24,6 @@ from primut.gui.pages.wt_protein_page import WtProteinPage
 __all__ = [
     "DatabankPage",
     "InputPage",
-    "MutationExtractorPage",
     "MutationFailurePage",
     "PlasmidPage",
     "PrimerPage",

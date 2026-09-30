@@ -31,7 +31,6 @@ them.</p>
 <li><a href="primut://VariantProteinPage">Variant Proteins</a> &mdash; view the designed variants</li>
 <li><a href="primut://ProtocolPage">Protocol Results</a> &mdash; the final build protocol</li>
 <li><a href="primut://PrimerPage">Primer</a> &mdash; the designed primer pairs</li>
-<li><a href="primut://MutationExtractorPage">Mutation Extractor</a> &mdash; pull mutations from a document</li>
 <li><a href="primut://MutationFailurePage">Mutagenesis Review</a> &mdash; correct a failed workflow from sequencing</li>
 <li><a href="primut://SlicePage">SLiCE Designer</a> &mdash; SLiCE cloning parameters</li>
 <li><a href="primut://SettingsPage">Settings</a> &mdash; appearance, tables, output</li>
@@ -75,9 +74,12 @@ resulting mutation is added to the current variant.</p>
 <p>One variant per line, comma-separated within a variant, e.g.
 <code>N123G,L58A</code>. Picking mutations in the sequence view appends them to
 the last (current) line; press <b>New variant</b> to start a line for another
-variant. Use the
-<a href="primut://MutationExtractorPage">Mutation Extractor</a> to pull these out
-of a document automatically.</p>
+variant.</p>
+<p>Or <b>extract them automatically</b>: choose a wild-type sequence (from the
+box or the database) and a variant protein FASTA, then press
+<b>Extract &amp; add</b>. PriMut aligns each variant against the WT and appends
+the detected mutations to the list, one variant per line. The sequence can also
+be fetched from <b>UniParc</b> as well as PDB / UniProt.</p>
 <p>The <b>Variant prefix</b> defaults to the entered <b>PDB code</b> or
 <b>UniProt</b> ID (PDB preferred); edit it to override. When you <b>fetch or
 paste a new sequence</b>, the variants for the previous sequence are stored in
@@ -152,14 +154,6 @@ GC content, and the overlap that introduces the mutation.</p>
 <a href="primut://InputPage">User Input</a> workflow and summarised in the
 <a href="primut://ProtocolPage">Protocol Results</a>.</p>
 """,
-    "MutationExtractorPage": """
-<h1>Mutation Extractor</h1>
-<p>Paste a document (paper text, a methods section, a table) and PriMut extracts
-the mutation names it finds, e.g. <code>N123G</code>, <code>L58A</code>. The
-extracted list can be copied into the
-<a href="primut://InputPage">User Input</a> mutations box.</p>
-<p>This is handy when transcribing a variant from a published description.</p>
-""",
     "MutationFailurePage": """
 <h1>Mutagenesis Review</h1>
 <p>After sequencing a constructed variant, if one or more target mutations were
@@ -214,7 +208,6 @@ PAGE_HELP_TITLE: dict[str, str] = {
     "VariantProteinPage": "Variant Proteins",
     "ProtocolPage": "Protocol Results",
     "PrimerPage": "Primer",
-    "MutationExtractorPage": "Mutation Extractor",
     "MutationFailurePage": "Mutagenesis Review",
     "SlicePage": "SLiCE Designer",
     "SettingsPage": "Settings",

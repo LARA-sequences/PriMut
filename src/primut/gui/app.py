@@ -53,7 +53,6 @@ class MutagenesisApp(QMainWindow):
         ("Variant Proteins", "VariantProteinPage"),
         ("Protocol Results", "ProtocolPage"),
         ("Primer", "PrimerPage"),
-        ("Mutation Extractor", "MutationExtractorPage"),
         ("Mutagenesis Review", "MutationFailurePage"),
         ("SLiCE Designer", "SlicePage"),
         ("Plasmid", "PlasmidPage"),

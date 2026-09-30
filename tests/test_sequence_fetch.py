@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from primut.core.fetch import _parse_uniprot_sq
+from primut.core.fetch import _parse_uniparc_response, _parse_uniprot_sq
 from primut.core.sequence import (
     detect_sequence_type,
     sanitize_sequence,
@@ -95,3 +95,34 @@ class TestUniProtParse:
     def test_parse_sq_empty_length(self) -> None:
         with pytest.raises(ValueError):
             _parse_uniprot_sq("SQ   SEQUENCE   0 AA;\n//\n")
+
+
+class TestUniParcParse:
+    def test_parse_single_entry(self) -> None:
+        payload = '[{"accession": "P68871", "seq": "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSH"}]'
+        assert _parse_uniparc_response(payload, "P68871") == "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSH"
+
+    def test_parse_prefers_matching_accession(self) -> None:
+        payload = (
+            '[{"accession": "P00001", "seq": "AAA"},'
+            ' {"accession": "P68871.1", "seq": "MVHLTPEEKS"},'
+            ' {"accession": "P99999", "seq": "ZZZ"}]'
+        )
+        # The accession with a trailing ".1" suffix still matches the requested id.
+        assert _parse_uniparc_response(payload, "P68871") == "MVHLTPEEKS"
+
+    def test_parse_no_match_falls_back_to_first(self) -> None:
+        payload = '[{"accession": "P00001", "seq": "AAA"}]'
+        assert _parse_uniparc_response(payload, "P68871") == "AAA"
+
+    def test_parse_invalid_json_raises(self) -> None:
+        with pytest.raises(ValueError):
+            _parse_uniparc_response("not json", "P68871")
+
+    def test_parse_empty_list_raises(self) -> None:
+        with pytest.raises(ValueError):
+            _parse_uniparc_response("[]", "P68871")
+
+    def test_parse_empty_seq_raises(self) -> None:
+        with pytest.raises(ValueError):
+            _parse_uniparc_response('[{"accession": "P68871", "seq": ""}]', "P68871")

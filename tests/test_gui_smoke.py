@@ -27,8 +27,8 @@ class TestImports:
         from primut.gui.pages import (
             DatabankPage,
             InputPage,
-            MutationExtractorPage,
             MutationFailurePage,
+            PlasmidPage,
             PrimerPage,
             ProtocolPage,
             SettingsPage,
@@ -44,7 +44,7 @@ class TestImports:
             VariantProteinPage,
             ProtocolPage,
             PrimerPage,
-            MutationExtractorPage,
+            PlasmidPage,
             MutationFailurePage,
             SlicePage,
             SettingsPage,
