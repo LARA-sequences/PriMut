@@ -800,8 +800,8 @@ class HelpPanel(QWidget):
         return button
 
     def _on_home(self) -> None:
-        """Return to the main help overview (the Home page)."""
-        self._go_to("SelectionPage")
+        """Return to the first module's help (New Project)."""
+        self._go_to("InputPage")
 
     def _on_link(self, url: QUrl) -> None:
         """

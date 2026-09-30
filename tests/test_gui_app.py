@@ -62,12 +62,35 @@ def test_app_creates_window(qapp, app_instance) -> None:
     assert app_instance._stack.count() == len(MutagenesisApp.NAVIGATION)
 
 
+def test_startup_goes_to_new_project_when_empty(app_instance) -> None:
+    """With no projects, the startup logic opens the New Project page."""
+    from primut.io import databank_io
+
+    assert databank_io.list_projects(app_instance.engine) == []
+    app_instance._show_initial_page()
+    assert app_instance._current_page_name() == "InputPage"
+
+
+def test_startup_opens_latest_project_when_present(app_instance, template_dna) -> None:
+    """With projects, the startup logic opens the most recent one in the databank."""
+    from primut.io import databank_io
+
+    # Two projects; the second is created later, so it is the "latest".
+    _seed_project_variants(app_instance, template_dna, "Older", [("O-01", "K2N")])
+    _seed_project_variants(app_instance, template_dna, "Newer", [("N-01", "L3A")])
+    assert databank_io.latest_project(app_instance.engine) == "Newer"
+    app_instance._show_initial_page()
+    assert app_instance._current_page_name() == "DatabankPage"
+    db = app_instance._page("DatabankPage")
+    assert db._current_project == "Newer"
+
+
 def test_navigation_switches_pages(app_instance) -> None:
     """show_frame switches the visible page and updates the nav buttons."""
     app_instance.show_frame("InputPage")
     assert app_instance._current_page_name() == "InputPage"
-    app_instance.show_frame("SelectionPage")
-    assert app_instance._current_page_name() == "SelectionPage"
+    app_instance.show_frame("DatabankPage")
+    assert app_instance._current_page_name() == "DatabankPage"
 
 
 def test_all_pages_instantiated(app_instance) -> None:
@@ -116,17 +139,6 @@ def test_svg_widget_emits_clicked(qapp) -> None:
     assert fired == [True]
 
 
-def test_selection_diagrams_are_module_selectors(app_instance) -> None:
-    """The selection page exposes three clickable diagram module selectors."""
-    from primut.gui.pages.selection_page import SelectionPage
-    from primut.gui.widgets import SvgImageWidget
-
-    page = app_instance._page("SelectionPage")
-    assert isinstance(page, SelectionPage)
-    diagrams = page.findChildren(SvgImageWidget)
-    assert len(diagrams) == 3
-
-
 def test_wrapping_label_height_tracks_width(qapp) -> None:
     """A WrappingLabel reports a taller hint at a narrower width (no clipping)."""
     from primut.gui.widgets import WrappingLabel
@@ -146,27 +158,6 @@ def test_wrapping_label_height_tracks_width(qapp) -> None:
     wide_hint = label.sizeHint().height()
     # A narrower width must need a taller (multi-line) hint.
     assert narrow_hint > wide_hint
-
-
-def test_slice_page_uses_horizontal_tm_sliders(app_instance, qapp) -> None:
-    """The SLiCE page controls the melting-temperature range with horizontal sliders."""
-    from PySide6.QtCore import Qt
-
-    from primut.gui.pages.slice_page import SlicePage
-
-    page = app_instance._page("SlicePage")
-    assert isinstance(page, SlicePage)
-    # Both Tm sliders exist and are horizontal.
-    assert page._tm_min_slider.orientation() == Qt.Orientation.Horizontal
-    assert page._tm_max_slider.orientation() == Qt.Orientation.Horizontal
-    # Moving a slider updates the value labels.
-    page._tm_min_slider.setValue(60)
-    qapp.processEvents()
-    assert page._tm_min_label.text() == "60 °C"
-    # The range is kept non-inverted: pushing min above max clamps max up.
-    page._tm_min_slider.setValue(75)
-    qapp.processEvents()
-    assert page._tm_min_slider.value() <= page._tm_max_slider.value()
 
 
 def test_input_page_has_sequence_source_widgets(app_instance) -> None:
@@ -794,11 +785,11 @@ def test_help_link_navigates_in_panel(app_instance, qapp) -> None:
     app_instance._expand_help()
     qapp.processEvents()
     panel = app_instance._help_panel
-    panel._browser.link_clicked.emit(QUrl("primut://SlicePage"))
+    panel._browser.link_clicked.emit(QUrl("primut://DatabankPage"))
     qapp.processEvents()
-    assert panel.current_page() == "SlicePage"
+    assert panel.current_page() == "DatabankPage"
     # The main page mirrors the panel navigation.
-    assert type(app_instance._stack.currentWidget()).__name__ == "SlicePage"
+    assert type(app_instance._stack.currentWidget()).__name__ == "DatabankPage"
 
 
 def test_help_home_button_returns_to_main_help(app_instance, qapp) -> None:
@@ -814,12 +805,12 @@ def test_help_home_button_returns_to_main_help(app_instance, qapp) -> None:
     panel._browser.link_clicked.emit(QUrl("primut://PrimerPage"))
     qapp.processEvents()
     assert panel.current_page() == "PrimerPage"
-    # The Home button returns to the main help (the Home/SelectionPage overview).
+    # The Home button returns to the first module's help (New Project).
     panel._home_button.click()
     qapp.processEvents()
-    assert panel.current_page() == "SelectionPage"
+    assert panel.current_page() == "InputPage"
     # The main page mirrors the Home navigation too.
-    assert type(app_instance._stack.currentWidget()).__name__ == "SelectionPage"
+    assert type(app_instance._stack.currentWidget()).__name__ == "InputPage"
 
 
 def test_help_icons_are_present(app_instance) -> None:
@@ -845,7 +836,7 @@ def test_help_panel_link_casing(app_instance, qapp) -> None:
     """A lower-cased URL authority still resolves to the right page."""
     from PySide6.QtCore import QUrl
 
-    app_instance.show_frame("SelectionPage")
+    app_instance.show_frame("InputPage")
     qapp.processEvents()
     app_instance._expand_help()
     qapp.processEvents()
@@ -1243,51 +1234,6 @@ def test_app_recall_workflow(app_instance, qapp) -> None:
     assert app_instance._current_page_name() == "ProtocolPage"
     # Unknown names are reported as not-found (False).
     assert app_instance.recall_workflow("no-such-workflow") is False
-
-
-def test_selection_page_recent_workflows(app_instance, qapp) -> None:
-    """The home page lists recent saved workflows and can recall them."""
-    from primut.gui.pages.selection_page import SelectionPage
-    from primut.io import workflow_io
-    from primut.protocol_html import render_html
-    from primut.protocol_model import Protocol
-
-    home = app_instance._page("SelectionPage")
-    assert isinstance(home, SelectionPage)
-
-    # Empty state first.
-    home._refresh_recent()
-    qapp.processEvents()
-
-    protocol = Protocol(title="Home Recall", variant_prefix="HME-", final_variants=[])
-    html = render_html(protocol)
-    workflow_io.save_workflow(
-        app_instance.engine,
-        name="homerecall",
-        dna="ATGAAATAG",
-        mutations="L3A",
-        variant_prefix="HME-",
-        pdb_code="3ABC",
-        protocol=protocol,
-        html=html,
-    )
-    home._refresh_recent()
-    qapp.processEvents()
-
-    # The workflow (and its provenance) is listed.
-    from PySide6.QtWidgets import QLabel
-
-    labels = [w.text() for w in home._recent_container.findChildren(QLabel)]
-    assert any("homerecall" in t for t in labels), f"workflow not listed: {labels}"
-    assert any("3ABC" in t for t in labels), "PDB provenance not shown"
-
-    # Recalling from the home page restores inputs and shows the protocol.
-    assert app_instance.recall_workflow("homerecall") is True
-    qapp.processEvents()
-    input_page = app_instance._page("InputPage")
-    assert input_page._dna_box.get_content() == "ATGAAATAG"
-    protocol_page = app_instance._page("ProtocolPage")
-    assert protocol_page._html == html
 
 
 # ----------------------------------------------------------------------

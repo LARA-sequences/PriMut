@@ -24,7 +24,6 @@ lab-ready protocol (HTML, PDF, and JSON).</p>
 them.</p>
 <h3>Modules</h3>
 <ul>
-<li><a href="primut://SelectionPage">Home</a> &mdash; pick a template or start from scratch</li>
 <li><a href="primut://InputPage">New Project</a> &mdash; paste/upload the sequence, pick mutations</li>
 <li><a href="primut://DatabankPage">Variant Databank</a> &mdash; browse and manage saved variants</li>
 <li><a href="primut://WtProteinPage">Wildtype Protein</a> &mdash; view the wild-type protein</li>
@@ -32,31 +31,12 @@ them.</p>
 <li><a href="primut://ProtocolPage">Protocol Results</a> &mdash; the final build protocol</li>
 <li><a href="primut://PrimerPage">Primer</a> &mdash; the designed primer pairs</li>
 <li><a href="primut://MutationFailurePage">Mutagenesis Review</a> &mdash; correct a failed workflow from sequencing</li>
-<li><a href="primut://SlicePage">SLiCE Designer</a> &mdash; SLiCE cloning parameters</li>
 <li><a href="primut://SettingsPage">Settings</a> &mdash; appearance, tables, output</li>
 </ul>
 """
 
 #: Per-page HTML help text, keyed by page class name.
 PAGE_HELP: dict[str, str] = {
-    "SelectionPage": """
-<h1>Home &mdash; Template Selection</h1>
-<p>This is the starting point. Choose how to begin:</p>
-<ul>
-<li><b>Start from scratch</b> &mdash; go to
-    <a href="primut://InputPage">New Project</a> and paste or upload your own
-    sequence.</li>
-<li><b>Pick a saved variant</b> &mdash; open the
-    <a href="primut://DatabankPage">Variant Databank</a> to load a previously
-    designed variant and its mutations.</li>
-<li><b>Resume a previous run</b> &mdash; the <b>Recent workflows</b> list below
-    shows your last saved runs (with their PDB / UniProt source); click
-    <b>Recall</b> to restore a run's inputs and re-show its protocol.</li>
-</ul>
-<p>Once a template is chosen, the workflow flows through
-<a href="primut://InputPage">New Project</a> &rarr; primer design &rarr;
-<a href="primut://ProtocolPage">Protocol Results</a>.</p>
-""",
     "InputPage": """
 <h1>New Project</h1>
 <p>Provide the sequence you want to mutate and the target mutations.</p>
@@ -165,16 +145,6 @@ what is already available (existing databank constructs are treated as templates
 <a href="primut://DatabankPage">Variant Databank</a> with their <b>parent
 dependency</b> recorded, so the mutagenesis tree is traceable.</p>
 """,
-    "SlicePage": """
-<h1>SLiCE Designer</h1>
-<p>Configure <b>SLiCE</b> (Scarf-Like In vitro Cloning by Extension) parameters:
-the melting-temperature range for the annealing step and the plasmid/insert
-details. SLiCE is an isothermal, recombineering-based cloning method that
-PriMut's build order can target.</p>
-<p>The parameters feed the build-order planner used by the workflow in
-<a href="primut://InputPage">New Project</a> and shown in
-<a href="primut://ProtocolPage">Protocol Results</a>.</p>
-""",
     "SettingsPage": """
 <h1>Settings</h1>
 <p>Configure appearance and workflow behaviour:</p>
@@ -187,8 +157,7 @@ PriMut's build order can target.</p>
     scheme for the sequence view, with colourblind-safe options.</li>
 <li><b>Output directory</b> &mdash; where exported protocols are written.</li>
 </ul>
-<p>Settings are persisted automatically. See the
-<a href="primut://SelectionPage">Home</a> page for the overall workflow.</p>
+<p>Settings are persisted automatically.</p>
 """,
 }
 
@@ -201,7 +170,6 @@ _FALLBACK: str = """
 
 #: Short display titles for each module (used in the help panel header).
 PAGE_HELP_TITLE: dict[str, str] = {
-    "SelectionPage": "Home",
     "InputPage": "New Project",
     "DatabankPage": "Variant Databank",
     "WtProteinPage": "Wildtype Protein",
@@ -209,7 +177,6 @@ PAGE_HELP_TITLE: dict[str, str] = {
     "ProtocolPage": "Protocol Results",
     "PrimerPage": "Primer",
     "MutationFailurePage": "Mutagenesis Review",
-    "SlicePage": "SLiCE Designer",
     "SettingsPage": "Settings",
 }
 

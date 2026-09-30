@@ -155,6 +155,32 @@ def list_projects(engine: Engine) -> list[tuple[str, int]]:
     return sorted(counts.items())
 
 
+def latest_project(engine: Engine) -> str | None:
+    """
+    Return the most recently added project (by its newest variant).
+
+    The project whose most recently created variant is the overall newest is
+    returned, so the databank can open the "latest project" at startup.
+
+    :param engine: the database engine.
+    :return: the project name, or ``None`` if the databank is empty.
+    """
+    from sqlalchemy import Column, func
+
+    project_column = cast("Column[str | None]", Variant.project)
+    with get_session(engine) as session:
+        row = session.exec(
+            select(Variant.project, func.max(Variant.created_at))
+            .where(project_column.is_not(None))
+            .group_by(Variant.project)
+            .order_by(func.max(Variant.created_at).desc())
+        ).first()
+    if row is None:
+        return None
+    project = row[0]
+    return project or None
+
+
 def variants_for_project(engine: Engine, project: str) -> list[Variant]:
     """
     Return the variants belonging to a project, ordered by label.

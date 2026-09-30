@@ -32,7 +32,6 @@ class TestImports:
             PrimerPage,
             ProtocolPage,
             SettingsPage,
-            SlicePage,
             VariantProteinPage,
             WtProteinPage,
         )
@@ -46,7 +45,6 @@ class TestImports:
             PrimerPage,
             PlasmidPage,
             MutationFailurePage,
-            SlicePage,
             SettingsPage,
         ):
             assert hasattr(cls, "__init__")

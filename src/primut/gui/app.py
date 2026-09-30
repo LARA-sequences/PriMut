@@ -46,7 +46,6 @@ class MutagenesisApp(QMainWindow):
 
     #: (display name, page class name) for the sidebar navigation.
     NAVIGATION: tuple[tuple[str, str], ...] = (
-        ("Home", "SelectionPage"),
         ("New Project", "InputPage"),
         ("Variant Databank", "DatabankPage"),
         ("Wildtype Protein", "WtProteinPage"),
@@ -54,7 +53,6 @@ class MutagenesisApp(QMainWindow):
         ("Protocol Results", "ProtocolPage"),
         ("Primer", "PrimerPage"),
         ("Mutagenesis Review", "MutationFailurePage"),
-        ("SLiCE Designer", "SlicePage"),
         ("Plasmid", "PlasmidPage"),
         ("Settings", "SettingsPage"),
     )
@@ -84,7 +82,7 @@ class MutagenesisApp(QMainWindow):
         apply_palette(self, self.color_scheme)
 
         self._build_layout()
-        self.show_frame("SelectionPage")
+        self._show_initial_page()
 
     def _build_layout(self) -> None:
         """Build the sidebar, page container, and status bar."""
@@ -290,6 +288,29 @@ class MutagenesisApp(QMainWindow):
         # Refresh the help panel for the newly shown page.
         if self._help_panel_expanded():
             self._update_help_for_current_page()
+
+    def _show_initial_page(self) -> None:
+        """
+        Choose the page shown at startup.
+
+        If the databank has no projects yet, go straight to the New Project page
+        so the user can create the first one. If projects exist, open the most
+        recently added project in the Variant Databank.
+
+        :return: None.
+        """
+        from primut.gui.pages.databank_page import DatabankPage
+        from primut.io import databank_io
+
+        projects = [project for project, _count in databank_io.list_projects(self.engine) if project]
+        if not projects:
+            self.show_frame("InputPage")
+            return
+        latest = databank_io.latest_project(self.engine) or projects[-1]
+        self.show_frame("DatabankPage")
+        databank_page = self._page("DatabankPage")
+        if isinstance(databank_page, DatabankPage):
+            databank_page._show_project(latest)
 
     def status(self, message: str) -> None:
         """
