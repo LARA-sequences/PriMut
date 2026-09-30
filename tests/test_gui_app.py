@@ -1803,11 +1803,78 @@ def test_alignment_multi_select_and_shift(app_instance, qapp, template_dna) -> N
 
 
 def test_settings_has_meaningful_tabs(app_instance, qapp) -> None:
-    """The settings page is organised into Appearance/Sequence/Alignment tabs."""
+    """The settings page is organised into Appearance/Sequence/Alignment/Database tabs."""
     sp = app_instance._page("SettingsPage")
     qapp.processEvents()
     tab_names = [sp._tabs.tabText(i) for i in range(sp._tabs.count())]
-    assert tab_names == ["Appearance", "Sequence", "Alignment"]
+    assert tab_names == ["Appearance", "Sequence", "Alignment", "Database"]
+
+
+def test_settings_database_tab_has_buttons(app_instance, qapp) -> None:
+    """The Database tab exposes backup, import, and a (red) clear button."""
+    from primut.gui.pages.settings_page import SettingsPage
+
+    sp = app_instance._page("SettingsPage")
+    assert isinstance(sp, SettingsPage)
+    assert sp._backup_button.text().startswith("Backup")
+    assert sp._import_button.text().startswith("Import")
+    assert "Clear" in sp._clear_button.text()
+    # The clear button is styled red (its stylesheet references the palette error colour).
+    assert sp._app.active_palette.error in sp._clear_button.styleSheet()
+
+
+def test_settings_database_backup_writes_sql_dump(app_instance, qapp, monkeypatch, tmp_path) -> None:
+    """Backing up writes a SQL dump file that contains the database tables."""
+    import sqlite3
+
+    from PySide6.QtWidgets import QFileDialog
+
+    from primut.gui.pages.settings_page import SettingsPage
+
+    # Seed one variant so the dump has something in it.
+    from primut.io import databank_io
+
+    databank_io.add_variant(app_instance.engine, "B-01", "K2N")
+
+    sp = app_instance._page("SettingsPage")
+    assert isinstance(sp, SettingsPage)
+    target = tmp_path / "backup.sql"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(target), "")))
+    sp._on_backup()
+
+    assert target.exists()
+    content = target.read_text(encoding="utf-8")
+    assert "CREATE TABLE" in content
+    # The dump is restorable: replay it into a fresh database.
+    fresh = tmp_path / "restore.db"
+    conn = sqlite3.connect(fresh)
+    conn.executescript(content)
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert "variant" in tables
+
+
+def test_settings_database_clear_wipes_data_after_confirm(app_instance, qapp, monkeypatch) -> None:
+    """Clearing the database (after a Yes confirmation) removes all rows."""
+    import sqlite3
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from primut.gui.pages.settings_page import SettingsPage
+    from primut.io import databank_io
+
+    databank_io.add_variant(app_instance.engine, "C-01", "L3A")
+
+    sp = app_instance._page("SettingsPage")
+    assert isinstance(sp, SettingsPage)
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    sp._on_clear()
+
+    db = app_instance.engine.url.database
+    conn = sqlite3.connect(db)
+    variant_rows = conn.execute("SELECT COUNT(*) FROM variant").fetchone()[0]
+    conn.close()
+    assert variant_rows == 0
 
 
 def test_settings_alignment_scheme_persists_and_applies(app_instance, qapp, template_dna) -> None:
