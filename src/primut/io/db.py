@@ -69,6 +69,10 @@ class Variant(_RecordBase, table=True):
     wt_label: str | None = Field(default=None)
     #: The project this variant belongs to (entered on the User Input page).
     project: str | None = Field(default=None, index=True)
+    #: The label of the parent variant this one was generated from (the template it
+    #: was mutated from). Records the mutagenesis tree so a corrected strategy is
+    #: traceable: how each construct was generated and where it branches.
+    parent: str | None = Field(default=None, index=True)
 
 
 class WildtypeSequence(_RecordBase, table=True):
@@ -120,7 +124,7 @@ _MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("description", "VARCHAR"),
         ("vector_meta", "VARCHAR"),
     ),
-    "Variant": (("project", "VARCHAR"),),
+    "Variant": (("project", "VARCHAR"), ("parent", "VARCHAR")),
 }
 
 

@@ -190,8 +190,11 @@ class TestDbModel:
         with migrated.connect() as conn:
             tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()}
             wt_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(wildtypesequence)")).fetchall()}
+            variant_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(variant)")).fetchall()}
         assert "workflow" in tables
         assert {"pdb_code", "uniprot_accession"} <= wt_cols
+        # The variant table gains the project + parent (mutagenesis-tree) columns.
+        assert {"project", "parent"} <= variant_cols
         migrated.dispose()
 
     def test_default_db_path_env_override(self, tmp_path: Path, monkeypatch) -> None:

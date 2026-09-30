@@ -41,6 +41,26 @@ class TestDatabank:
         assert updated.mutations == "C2D"
         assert databank_io.update_variant(engine, "missing", mutations="X") is None
 
+    def test_parent_dependency_stored(self, engine: Engine) -> None:
+        """add_variant/update_variant record the parent dependency (mutagenesis tree)."""
+        # Root (the obtained product) has no parent.
+        root = databank_io.add_variant(engine, "V-01", "K2N,L3A")
+        assert root.parent is None
+        # A corrected construct records the parent it was mutated from.
+        child = databank_io.add_variant(engine, "V-01-fix-01", "K2N,L3A,R5L", parent="V-01")
+        assert child.parent == "V-01"
+        fetched = databank_io.get_variant(engine, "V-01-fix-01")
+        assert fetched is not None
+        assert fetched.parent == "V-01"
+        # The parent can be updated (re-iteration re-branches the tree).
+        updated = databank_io.update_variant(engine, "V-01-fix-01", parent="V-01-fix-01a")
+        assert updated is not None
+        assert updated.parent == "V-01-fix-01a"
+        # update_variant with parent=None keeps the existing parent.
+        kept = databank_io.update_variant(engine, "V-01-fix-01", mutations="K2N,L3A,R5L")
+        assert kept is not None
+        assert kept.parent == "V-01-fix-01a"
+
     def test_delete(self, engine: Engine) -> None:
         databank_io.add_variant(engine, "v1", "A1B")
         databank_io.add_variant(engine, "v2", "C2D")

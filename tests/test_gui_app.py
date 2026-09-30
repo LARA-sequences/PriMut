@@ -1279,6 +1279,9 @@ def test_correction_save_stores_construct_for_reiteration(app_instance, qapp, te
     assert fix is not None
     assert set((fix.mutations or "").split(",")) == {"K2N", "L3A", "R5L"}
     assert fix.dna == template_dna
+    # The parent dependency is recorded so the mutagenesis tree is traceable: the
+    # corrected construct was generated from the obtained product "A-01".
+    assert fix.parent == "A-01"
     # Re-iteratable: opening the correction dialog on the corrected construct works.
     re_dialog = CorrectionDialog(None, app_instance, fix_labels[0])
     qapp.processEvents()
@@ -1905,3 +1908,100 @@ def test_alignment_view_double_click_signal(app_instance, qapp) -> None:
     )
     view.mouseDoubleClickEvent(ev)
     assert received == ["rowA"]
+
+
+# ---------------------------------------------------------------------------
+# Mutagenesis Review page (correct a previous workflow from sequencing)
+# ---------------------------------------------------------------------------
+
+
+def test_review_page_registered_and_renamed(app_instance) -> None:
+    """The Mutation Eraser workflow is renamed to 'Mutagenesis Review' in the nav."""
+    from PySide6.QtWidgets import QLabel
+
+    from primut.gui.pages.mutation_failure_page import MutationFailurePage
+
+    assert ("Mutagenesis Review", "MutationFailurePage") in app_instance.NAVIGATION
+    page = app_instance._page("MutationFailurePage")
+    assert isinstance(page, MutationFailurePage)
+    # The page heading uses the new name.
+    labels = [w.text() for w in page.findChildren(QLabel)]
+    assert any(t == "Mutagenesis Review" for t in labels)
+
+
+def test_review_page_lists_variants_and_updates_missing(app_instance, qapp, template_dna) -> None:
+    """The page lists databank variants and recomputes missing mutations live."""
+    from primut.gui.pages.mutation_failure_page import MutationFailurePage
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A,R5L")])
+    page = app_instance._page("MutationFailurePage")
+    assert isinstance(page, MutationFailurePage)
+    page._refresh()
+    qapp.processEvents()
+    # The variant is listed in the selector.
+    assert any(page._variant_combo.itemText(i) == "A-01" for i in range(page._variant_combo.count()))
+    # Pre-filled obtained = intended, so nothing is missing.
+    assert "none" in page._missing_label.text()
+    # Sequencing found only K2N -> L3A and R5L are missing.
+    page._obtained_entry.setPlainText("K2N")
+    qapp.processEvents()
+    page._update_missing()
+    assert "L3A" in page._missing_label.text()
+    assert "R5L" in page._missing_label.text()
+
+
+def test_review_page_generate_and_save_stores_parent(app_instance, qapp, template_dna) -> None:
+    """Generating + saving a corrected strategy stores the construct with its parent."""
+    from primut.gui.pages.mutation_failure_page import MutationFailurePage
+    from primut.io import databank_io, workflow_io
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A,R5L")])
+    page = app_instance._page("MutationFailurePage")
+    assert isinstance(page, MutationFailurePage)
+    page._refresh()
+    qapp.processEvents()
+    # Select A-01 and record that R5L failed.
+    page._variant_combo.setCurrentText("A-01")
+    page._obtained_entry.setPlainText("K2N,L3A")
+    qapp.processEvents()
+    page._generate()
+    qapp.processEvents()
+    assert page._plan is not None
+    assert page._plan.missing_mutations == ["R5L"]
+    assert page._save_button.isEnabled()
+    assert "R5L" in page._result.toPlainText()
+    # Saving stores the workflow + the corrected construct with its parent.
+    page._save()
+    qapp.processEvents()
+    names = [w.name for w in workflow_io.list_workflows(app_instance.engine)]
+    assert any("A-01 review" in n for n in names)
+    fix_labels = [
+        v.label
+        for v in databank_io.variants_for_project(app_instance.engine, "Alpha")
+        if v.label.startswith("A-01-fix")
+    ]
+    assert fix_labels, "the corrected construct was not stored"
+    fix = databank_io.get_variant(app_instance.engine, fix_labels[0])
+    assert fix is not None
+    assert set((fix.mutations or "").split(",")) == {"K2N", "L3A", "R5L"}
+    assert fix.parent == "A-01"  # parent dependency recorded (mutagenesis tree)
+    assert fix.dna == template_dna
+
+
+def test_review_page_no_missing_disables_save(app_instance, qapp, template_dna) -> None:
+    """When nothing is missing, generating reports 'complete' and save stays disabled."""
+    from primut.gui.pages.mutation_failure_page import MutationFailurePage
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A")])
+    page = app_instance._page("MutationFailurePage")
+    assert isinstance(page, MutationFailurePage)
+    page._refresh()
+    qapp.processEvents()
+    page._variant_combo.setCurrentText("A-01")
+    page._obtained_entry.setPlainText("K2N,L3A")  # everything obtained
+    qapp.processEvents()
+    page._generate()
+    qapp.processEvents()
+    assert page._plan is None
+    assert not page._save_button.isEnabled()
+    assert "No missing mutations" in page._result.toPlainText()

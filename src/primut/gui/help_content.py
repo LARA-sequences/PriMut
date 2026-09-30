@@ -32,7 +32,7 @@ them.</p>
 <li><a href="primut://ProtocolPage">Protocol Results</a> &mdash; the final build protocol</li>
 <li><a href="primut://PrimerPage">Primer</a> &mdash; the designed primer pairs</li>
 <li><a href="primut://MutationExtractorPage">Mutation Extractor</a> &mdash; pull mutations from a document</li>
-<li><a href="primut://MutationFailurePage">Mutation Eraser</a> &mdash; drop failed mutations</li>
+<li><a href="primut://MutationFailurePage">Mutagenesis Review</a> &mdash; correct a failed workflow from sequencing</li>
 <li><a href="primut://SlicePage">SLiCE Designer</a> &mdash; SLiCE cloning parameters</li>
 <li><a href="primut://SettingsPage">Settings</a> &mdash; appearance, tables, output</li>
 </ul>
@@ -108,8 +108,9 @@ variant label and its set of mutations.</p>
     <a href="primut://InputPage">User Input</a> for re-design or export.</li>
 <li><b>Delete</b> variants you no longer need.</li>
 </ul>
-<p>Use <a href="primut://MutationFailurePage">Mutation Eraser</a> to remove a
-failed mutation from a variant before re-running the workflow.</p>
+<p>Use <a href="primut://MutationFailurePage">Mutagenesis Review</a> to correct a
+previously-planned workflow after sequencing reveals a missing mutation, re-using
+what is already available.</p>
 """,
     "WtProteinPage": """
 <h1>Wildtype Protein</h1>
@@ -160,13 +161,15 @@ extracted list can be copied into the
 <p>This is handy when transcribing a variant from a published description.</p>
 """,
     "MutationFailurePage": """
-<h1>Mutation Eraser</h1>
-<p>If a mutation failed in the lab, use this page to remove it from a variant.
-Select the variant and the mutation to erase; the updated mutation set is written
-back to the <a href="primut://DatabankPage">Variant Databank</a>.</p>
-<p>Re-run the workflow from
-<a href="primut://InputPage">User Input</a> to regenerate primers and the
-protocol for the corrected variant.</p>
+<h1>Mutagenesis Review</h1>
+<p>After sequencing a constructed variant, if one or more target mutations were
+not inserted, use this page to correct the previously-planned workflow.</p>
+<p>Select the variant, record the mutations that sequencing actually <b>obtained</b>,
+and generate a corrected strategy that re-adjusts the original plan and re-uses
+what is already available (existing databank constructs are treated as templates).</p>
+<p>The corrected constructs are stored back in the
+<a href="primut://DatabankPage">Variant Databank</a> with their <b>parent
+dependency</b> recorded, so the mutagenesis tree is traceable.</p>
 """,
     "SlicePage": """
 <h1>SLiCE Designer</h1>
@@ -212,7 +215,7 @@ PAGE_HELP_TITLE: dict[str, str] = {
     "ProtocolPage": "Protocol Results",
     "PrimerPage": "Primer",
     "MutationExtractorPage": "Mutation Extractor",
-    "MutationFailurePage": "Mutation Eraser",
+    "MutationFailurePage": "Mutagenesis Review",
     "SlicePage": "SLiCE Designer",
     "SettingsPage": "Settings",
 }

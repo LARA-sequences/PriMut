@@ -54,7 +54,7 @@ class MutagenesisApp(QMainWindow):
         ("Protocol Results", "ProtocolPage"),
         ("Primer", "PrimerPage"),
         ("Mutation Extractor", "MutationExtractorPage"),
-        ("Mutation Eraser", "MutationFailurePage"),
+        ("Mutagenesis Review", "MutationFailurePage"),
         ("SLiCE Designer", "SlicePage"),
         ("Vector / Plasmid", "VectorPage"),
         ("Settings", "SettingsPage"),

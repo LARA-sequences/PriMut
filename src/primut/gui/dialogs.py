@@ -201,7 +201,7 @@ class CorrectionDialog(QDialog):
         :param on_done: callback invoked after the pathway is saved.
         """
         super().__init__(parent)
-        self.setWindowTitle(f"Correction pathway — {variant_label}")
+        self.setWindowTitle(f"Mutagenesis review — {variant_label}")
         self.resize(560, 520)
         self._app = app
         self._label = variant_label
@@ -313,7 +313,7 @@ class CorrectionDialog(QDialog):
 
     def _save(self) -> None:
         """Save the correction pathway as a recallable workflow and store the corrected constructs."""
-        from primut.core.correction import correction_constructs
+        from primut.core.correction import correction_constructs, correction_parent_map
         from primut.io import databank_io, workflow_io
         from primut.protocol_html import render_html
 
@@ -335,12 +335,16 @@ class CorrectionDialog(QDialog):
 
         # Store each corrected construct in the databank so the product can be
         # sequenced and corrected again (the re-iteration loop). They inherit the
-        # original variant's WT DNA + project so a later correction can be planned.
+        # original variant's WT DNA + project so a later correction can be planned,
+        # and each carries its **parent dependency** (the template it was mutated
+        # from) so the mutagenesis tree is traceable.
         variant = databank_io.get_variant(engine, self._label)
         project = variant.project if variant is not None else None
         wt_label = variant.wt_label if variant is not None else None
+        parent_map = correction_parent_map(plan)
         stored: list[str] = []
         for construct_label, mutations in correction_constructs(plan):
+            parent = parent_map.get(construct_label)
             if databank_io.get_variant(engine, construct_label) is None:
                 databank_io.add_variant(
                     engine,
@@ -349,7 +353,11 @@ class CorrectionDialog(QDialog):
                     dna=self._wt_dna or None,
                     wt_label=wt_label,
                     project=project,
+                    parent=parent,
                 )
+            elif parent is not None:
+                # Re-iteration: record the (possibly new) parent for traceability.
+                databank_io.update_variant(engine, construct_label, parent=parent)
             stored.append(construct_label)
         stored_note = (
             f"\nStored {len(stored)} corrected construct(s) in the databank: {', '.join(stored)}" if stored else ""

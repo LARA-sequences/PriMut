@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from primut.core.correction import CorrectionPlan, correction_constructs, missing_mutations, plan_correction
+from primut.core.correction import (
+    CorrectionPlan,
+    correction_constructs,
+    correction_parent_map,
+    missing_mutations,
+    plan_correction,
+)
 from primut.core.mutation import apply_mutations, parse_mutation
 
 
@@ -106,3 +112,24 @@ def test_correction_constructs_empty_without_protocol() -> None:
     """A no-correction plan (no protocol) yields no constructs to store."""
     plan = plan_correction("V-01", ["K2N"], ["K2N"], "ATGAAATAG")
     assert correction_constructs(plan) == []
+
+
+def test_correction_parent_map_records_tree(template_dna: str) -> None:
+    """correction_parent_map maps each new construct to the parent it came from."""
+    plan = plan_correction("V-01", ["K2N", "L3A", "R5L"], ["K2N", "L3A"], template_dna)
+    parent_map = correction_parent_map(plan)
+    assert parent_map  # non-empty when a correction is needed
+    # Every parent is a known existing label: the obtained product "V-01" or an
+    # earlier correction step (a key in the map).
+    existing = {"V-01"} | set(parent_map)
+    for _construct, parent in parent_map.items():
+        assert parent in existing, f"parent {parent!r} not a known template"
+    # The root of the tree is the obtained product (V-01) — at least one construct
+    # is generated directly from it.
+    assert "V-01" in parent_map.values()
+
+
+def test_correction_parent_map_empty_without_protocol() -> None:
+    """A no-correction plan has no parent dependencies to record."""
+    plan = plan_correction("V-01", ["K2N"], ["K2N"], "ATGAAATAG")
+    assert correction_parent_map(plan) == {}

@@ -39,6 +39,18 @@ class TestModels:
             assert variant.label == "v1"
             assert variant.created_at is not None
 
+    def test_variant_parent_field(self, engine: Engine) -> None:
+        """The Variant table stores the parent dependency (mutagenesis tree)."""
+        with get_session(engine) as session:
+            variant = Variant(label="V-01-fix-01", mutations="K2N,L3A,R5L", parent="V-01")
+            session.add(variant)
+            session.flush()
+            assert variant.parent == "V-01"
+        with get_session(engine) as session:
+            fetched = session.exec(select(Variant).where(Variant.label == "V-01-fix-01")).first()
+            assert fetched is not None
+            assert fetched.parent == "V-01"
+
     def test_wt_fields(self, engine: Engine) -> None:
         with get_session(engine) as session:
             wt = WildtypeSequence(name="wt1", dna="ATGAAATAG", protein="MK*")

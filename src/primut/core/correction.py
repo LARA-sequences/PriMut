@@ -208,3 +208,20 @@ def correction_constructs(plan: CorrectionPlan) -> list[tuple[str, list[str]]]:
     if plan.protocol is None:
         return []
     return [(v.label, list(v.mutations)) for v in plan.protocol.all_variants]
+
+
+def correction_parent_map(plan: CorrectionPlan) -> dict[str, str]:
+    """
+    Map each corrected construct to the parent variant it was generated from.
+
+    This is the **parent dependency** that makes the mutagenesis tree traceable:
+    for every new construct the correction creates, which existing template it was
+    mutated from (the obtained product, or an earlier correction step). Stored on
+    each variant's ``parent`` field so the tree can be reconstructed later.
+
+    :param plan: a :class:`CorrectionPlan`.
+    :return: ``{construct_label: parent_label}`` for each protocol step.
+    """
+    if plan.protocol is None:
+        return {}
+    return {step.new_variant: step.parent_variant for round_ in plan.protocol.rounds for step in round_.steps}

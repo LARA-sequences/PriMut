@@ -74,6 +74,7 @@ def add_variant(
     dna: str | None = None,
     wt_label: str | None = None,
     project: str | None = None,
+    parent: str | None = None,
 ) -> Variant:
     """
     Insert a new variant into the databank.
@@ -84,10 +85,12 @@ def add_variant(
     :param dna: optional DNA sequence.
     :param wt_label: optional label of the parent WT sequence.
     :param project: optional project name this variant belongs to.
+    :param parent: optional label of the parent variant this one was generated
+        from (records the mutagenesis tree for traceability).
     :return: the new :class:`Variant`.
     """
     with get_session(engine) as session:
-        variant = Variant(label=label, mutations=mutations, dna=dna, wt_label=wt_label, project=project)
+        variant = Variant(label=label, mutations=mutations, dna=dna, wt_label=wt_label, project=project, parent=parent)
         session.add(variant)
         session.flush()
         return variant
@@ -100,6 +103,7 @@ def update_variant(
     dna: str | None = None,
     wt_label: str | None = None,
     project: str | None = None,
+    parent: str | None = None,
 ) -> Variant | None:
     """
     Update an existing variant's fields (only non-``None`` arguments are changed).
@@ -110,6 +114,7 @@ def update_variant(
     :param dna: new DNA sequence, or ``None`` to keep.
     :param wt_label: new WT label, or ``None`` to keep.
     :param project: new project name, or ``None`` to keep.
+    :param parent: new parent-variant label, or ``None`` to keep.
     :return: the updated :class:`Variant`, or ``None`` if not found.
     """
     with get_session(engine) as session:
@@ -124,6 +129,8 @@ def update_variant(
             variant.wt_label = wt_label
         if project is not None:
             variant.project = project
+        if parent is not None:
+            variant.parent = parent
         variant.modified_at = datetime.now()
         session.add(variant)
         return variant
