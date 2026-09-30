@@ -506,8 +506,10 @@ class PlasmidPage(ScrollableFrame):
         # The gene CDS (DNA) is the feature's bounds on the plasmid.
         self._gene = plasmid_map.feature_cds(self._plasmid, feature)
         self._gene_name = feature.name or "gene"
-        # Mark it on the map (a distinct highlight from an inserted gene).
+        # Mark it on the map (a distinct highlight from an inserted gene) and show
+        # the gene's protein on the inner ring.
         self._map.set_selected_gene(feature.start, feature.end, _SELECTED_GENE_COLOR, feature.name or "gene")
+        self._map.set_gene_protein(self._selected_gene_protein)
         # Show the located gene in the result area.
         self._show_gene_result(feature)
 
@@ -601,12 +603,18 @@ class PlasmidPage(ScrollableFrame):
         self._plasmid = plasmid
         self._map.set_plasmid(plasmid)
         self._map.set_show_bases(True)
-        # Mark the inserted gene as a coloured arc with a label.
+        # Mark the inserted gene as a coloured arc with a label, and show its protein
+        # on the inner ring.
         self._map.set_inserted_gene(gene_start, gene_start + gene_length, _GENE_ARC_COLOR, gene_name)
+        table = int(self._app.config_manager.get_config().translation_table)
+        try:
+            gene_protein = translate_dna_to_protein(construct_dna[gene_start : gene_start + gene_length], table=table)
+        except ValueError:
+            gene_protein = ""
+        self._map.set_gene_protein(gene_protein)
 
         self._result_title.setText(f"Construct: {self._construct_name}  ·  {len(construct_dna)} bp")
         self._dna_display.set_content(_wrap(construct_dna, 80))
-        table = int(self._app.config_manager.get_config().translation_table)
         try:
             protein = translate_dna_to_protein(construct_dna, table=table)
         except ValueError:
@@ -669,6 +677,12 @@ class PlasmidPage(ScrollableFrame):
             protein = translate_dna_to_protein(construct_dna, table=table)
         except ValueError:
             protein = ""
+        # Show the inserted gene's own protein on the inner ring (just the gene CDS).
+        try:
+            gene_protein = translate_dna_to_protein(construct_dna[gene_start : gene_start + gene_length], table=table)
+        except ValueError:
+            gene_protein = ""
+        self._map.set_gene_protein(gene_protein)
         self._result_title.setText(f"Construct: {name}  ·  {len(construct_dna)} bp")
         self._dna_display.set_content(_wrap(construct_dna, 80))
         self._protein_label.setText(f"Protein translation ({len(protein)} aa)")

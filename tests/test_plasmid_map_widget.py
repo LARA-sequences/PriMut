@@ -169,6 +169,74 @@ def test_bases_render_when_zoomed(qapp) -> None:
     assert non_bg > 50, f"expected base/number text pixels, found {non_bg}"
 
 
+def _dna_ring_pixels(img) -> int:
+    """Count pixels close to the DNA-ring letter colour (#78909C)."""
+    n = 0
+    for x in range(0, img.width(), 2):
+        for y in range(0, img.height(), 2):
+            c = img.pixelColor(x, y)
+            if abs(c.red() - 0x78) < 45 and abs(c.green() - 0x90) < 45 and abs(c.blue() - 0x9C) < 45:
+                n += 1
+    return n
+
+
+def test_dna_ring_visible_on_large_plasmid(qapp) -> None:
+    """A realistic 5 kb plasmid still shows DNA letters on the circle (decimated)."""
+    from primut.core.plasmid_map import Plasmid as _P
+
+    # A 5000 bp plasmid: per-base arc is far below the old 5px threshold, so the DNA
+    # ring must be decimated to stay visible (the old code drew nothing).
+    w = PlasmidMapWidget()
+    w.set_plasmid(_P(name="BIG", sequence="ACGT" * 1250, is_circular=True))
+    w.set_show_bases(True)
+    w.resize(600, 600)
+    qapp.processEvents()
+    img = w.grab().toImage()
+    assert _dna_ring_pixels(img) > 20, "DNA letters should be visible on a large plasmid"
+
+
+def test_dna_ring_visible_when_zoomed_out(qapp) -> None:
+    """Even zoomed out, the DNA ring is drawn (decimated), never empty."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    w.set_show_bases(True)
+    w.resize(600, 600)
+    w._zoom = 0.5  # well below the old "per_base >= 5px" threshold
+    qapp.processEvents()
+    img = w.grab().toImage()
+    assert _dna_ring_pixels(img) > 10, "DNA letters should still be drawn when zoomed out"
+
+
+def test_gene_protein_ring_state(qapp) -> None:
+    """set_gene_protein stores the protein; set_plasmid clears it."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    assert w.gene_protein() == ""
+    w.set_gene_protein("MKTLP")
+    assert w.gene_protein() == "MKTLP"
+    # set_plasmid resets the protein ring.
+    w.set_plasmid(_plasmid())
+    assert w.gene_protein() == ""
+
+
+def test_gene_protein_ring_is_drawn(qapp) -> None:
+    """The protein ring is painted in its teal colour when a protein is set."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    w.set_gene_protein("MKTLP" * 10)
+    w.set_show_bases(True)
+    w.resize(500, 500)
+    qapp.processEvents()
+    img = w.grab().toImage()
+    teal = 0
+    for x in range(0, img.width(), 2):
+        for y in range(0, img.height(), 2):
+            c = img.pixelColor(x, y)
+            if abs(c.red() - 0x0D) < 45 and abs(c.green() - 0x94) < 45 and abs(c.blue() - 0x88) < 45:
+                teal += 1
+    assert teal > 20, f"expected teal protein-ring pixels, found {teal}"
+
+
 def test_inserted_gene_arc_set_and_clear(qapp) -> None:
     """set_inserted_gene stores the arc bounds; clear_inserted_gene removes them."""
     w = PlasmidMapWidget()
