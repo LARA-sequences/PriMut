@@ -73,7 +73,7 @@ class WtProteinPage(ScrollableFrame):
 
         dna = self._get_wt_dna()
         if not dna:
-            self._display.set_content("No WT DNA sequence loaded (set it on the User Input page).")
+            self._display.set_content("No WT DNA sequence loaded (set it on the New Project page).")
             self._info_label.setText("")
             return
         protein = translate_dna_to_protein(dna)

@@ -100,7 +100,7 @@ class ProtocolPage(ScrollableFrame):
         # Content: a stack so the HTML view and the text view share the space.
         self._content = QStackedWidget()
         self._display = PlaceholderTextEdit(
-            placeholder="Run the workflow on the User Input page to generate a protocol."
+            placeholder="Run the workflow on the New Project page to generate a protocol."
         )
         self._html_view = ProtocolHtmlView()
         self._content.addWidget(self._display)  # index 0 = text
@@ -178,7 +178,7 @@ class ProtocolPage(ScrollableFrame):
         output directory, then reports the path in the status bar.
         """
         if self._protocol is None:
-            self._app.status("No protocol to export — run the workflow on the User Input page first.")
+            self._app.status("No protocol to export — run the workflow on the New Project page first.")
             return
         from primut.io.output_naming import prefixed_filename
         from primut.protocol import PDF_FILENAME
@@ -197,7 +197,7 @@ class ProtocolPage(ScrollableFrame):
     def _refresh(self) -> None:
         """Render the current protocol (or a placeholder)."""
         if self._protocol is None:
-            self._display.set_content("Run the workflow on the User Input page to generate a protocol.")
+            self._display.set_content("Run the workflow on the New Project page to generate a protocol.")
             return
         self._render()
 

@@ -25,7 +25,7 @@ them.</p>
 <h3>Modules</h3>
 <ul>
 <li><a href="primut://SelectionPage">Home</a> &mdash; pick a template or start from scratch</li>
-<li><a href="primut://InputPage">User Input</a> &mdash; paste/upload the sequence, pick mutations</li>
+<li><a href="primut://InputPage">New Project</a> &mdash; paste/upload the sequence, pick mutations</li>
 <li><a href="primut://DatabankPage">Variant Databank</a> &mdash; browse and manage saved variants</li>
 <li><a href="primut://WtProteinPage">Wildtype Protein</a> &mdash; view the wild-type protein</li>
 <li><a href="primut://VariantProteinPage">Variant Proteins</a> &mdash; view the designed variants</li>
@@ -44,7 +44,7 @@ PAGE_HELP: dict[str, str] = {
 <p>This is the starting point. Choose how to begin:</p>
 <ul>
 <li><b>Start from scratch</b> &mdash; go to
-    <a href="primut://InputPage">User Input</a> and paste or upload your own
+    <a href="primut://InputPage">New Project</a> and paste or upload your own
     sequence.</li>
 <li><b>Pick a saved variant</b> &mdash; open the
     <a href="primut://DatabankPage">Variant Databank</a> to load a previously
@@ -54,11 +54,11 @@ PAGE_HELP: dict[str, str] = {
     <b>Recall</b> to restore a run's inputs and re-show its protocol.</li>
 </ul>
 <p>Once a template is chosen, the workflow flows through
-<a href="primut://InputPage">User Input</a> &rarr; primer design &rarr;
+<a href="primut://InputPage">New Project</a> &rarr; primer design &rarr;
 <a href="primut://ProtocolPage">Protocol Results</a>.</p>
 """,
     "InputPage": """
-<h1>User Input</h1>
+<h1>New Project</h1>
 <p>Provide the sequence you want to mutate and the target mutations.</p>
 <h2>Sequence</h2>
 <p>Paste a FASTA or raw sequence, click <b>Upload Sequence</b> to load a file, or
@@ -107,7 +107,7 @@ variant label and its set of mutations.</p>
 <ul>
 <li><b>Add</b> a new variant (label + mutations).</li>
 <li><b>Select</b> a variant to load it back into
-    <a href="primut://InputPage">User Input</a> for re-design or export.</li>
+    <a href="primut://InputPage">New Project</a> for re-design or export.</li>
 <li><b>Delete</b> variants you no longer need.</li>
 </ul>
 <p>Use <a href="primut://MutationFailurePage">Mutagenesis Review</a> to correct a
@@ -117,7 +117,7 @@ what is already available.</p>
     "WtProteinPage": """
 <h1>Wildtype Protein</h1>
 <p>Shows the wild-type protein translated from the DNA template in
-<a href="primut://InputPage">User Input</a>. This is the reference sequence your
+<a href="primut://InputPage">New Project</a>. This is the reference sequence your
 mutations are defined against (positions are 1-based, protein coordinates).</p>
 <p>Compare it with the <a href="primut://VariantProteinPage">Variant Proteins</a>
 page to see the effect of your mutations.</p>
@@ -128,7 +128,7 @@ page to see the effect of your mutations.</p>
 the <a href="primut://WtProteinPage">Wildtype Protein</a>. Each variant is listed
 with its mutations and the resulting sequence.</p>
 <p>Once you are happy, run the workflow from
-<a href="primut://InputPage">User Input</a> to generate primers and the
+<a href="primut://InputPage">New Project</a> to generate primers and the
 protocol.</p>
 """,
     "ProtocolPage": """
@@ -151,7 +151,7 @@ the <a href="primut://DatabankPage">Variant Databank</a>.</p>
 you see the forward/reverse primers, their melting temperatures (Tm), lengths,
 GC content, and the overlap that introduces the mutation.</p>
 <p>Primers are designed in the
-<a href="primut://InputPage">User Input</a> workflow and summarised in the
+<a href="primut://InputPage">New Project</a> workflow and summarised in the
 <a href="primut://ProtocolPage">Protocol Results</a>.</p>
 """,
     "MutationFailurePage": """
@@ -172,7 +172,7 @@ the melting-temperature range for the annealing step and the plasmid/insert
 details. SLiCE is an isothermal, recombineering-based cloning method that
 PriMut's build order can target.</p>
 <p>The parameters feed the build-order planner used by the workflow in
-<a href="primut://InputPage">User Input</a> and shown in
+<a href="primut://InputPage">New Project</a> and shown in
 <a href="primut://ProtocolPage">Protocol Results</a>.</p>
 """,
     "SettingsPage": """
@@ -202,7 +202,7 @@ _FALLBACK: str = """
 #: Short display titles for each module (used in the help panel header).
 PAGE_HELP_TITLE: dict[str, str] = {
     "SelectionPage": "Home",
-    "InputPage": "User Input",
+    "InputPage": "New Project",
     "DatabankPage": "Variant Databank",
     "WtProteinPage": "Wildtype Protein",
     "VariantProteinPage": "Variant Proteins",

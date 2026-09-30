@@ -33,7 +33,7 @@ To address this, we have developed an open-source, Python-based desktop applicat
 
 Previously, we reported on the application of protein language models (pLMs) and machine learning to the transaminase variant 3FCR-4M. For this purpose, a training dataset comprising more than 100 characterized single-mutation variants derived from 53 NNK libraries was generated. Our project partner Bio-Prodict, responsible for the machine learning training part, conducted four independent prediction rounds, each yielding 24 variants containing four or five mutations, which were prepared by SDM. The design of the partially overlapping primers and documentation were done manually at that time. In our experience, this preparation was not only time-consuming but also prone to errors and especially demanding in regard of documentation and organization, particularly when considering how to coordinate a sequential build order across variants sharing the same mutations and combinations thereof. This motivated us to develop a generalised solution for such tasks.
 
-### Feature – User Input
+### Feature – New Project
 
 PriMut expects three inputs: a DNA template sequence, a list of target variants notated in single-letter mutation (e.g. N123G), and a user-defined label which will be used to generate unique identifier for each construct.
 

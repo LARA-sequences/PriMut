@@ -31,7 +31,7 @@ class DatabankPage(ScrollableFrame):
     """
     Browse the variant databank as projects and view each project's alignment.
 
-    The page first lists all **projects** (the names entered on the User Input
+    The page first lists all **projects** (the names entered on the New Project
     page). Selecting a project shows a high-performance **sequence alignment** of
     that project's variants, where clicking one or more columns de-emphasises the
     rest of the alignment (a **Clear selection** button restores the full view).
@@ -286,7 +286,7 @@ class DatabankPage(ScrollableFrame):
         projects = databank_io.list_projects(self._app.engine)
         palette = self._app.active_palette
         if not projects:
-            hint = QLabel("No projects yet. Run a workflow on the User Input page to create one.")
+            hint = QLabel("No projects yet. Run a workflow on the New Project page to create one.")
             hint.setWordWrap(True)
             hint.setStyleSheet(f"color: {palette.fg_secondary};")
             self._list_layout.addWidget(hint)

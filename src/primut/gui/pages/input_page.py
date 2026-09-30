@@ -1,4 +1,4 @@
-"""User Input page: DNA sequence, mutations, and workflow parameters (Qt)."""
+"""New Project page: DNA sequence, mutations, and workflow parameters (Qt)."""
 
 from __future__ import annotations
 
@@ -17,8 +17,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -68,6 +70,13 @@ class InputPage(ScrollableFrame):
         # Plasmid state for gene-insertion primer design.
         self._plasmid: Plasmid | None = None  # parsed plasmid (None until uploaded)
         self._insertion_position: int | None = None  # 0-based insertion point on the plasmid
+        # New Project wizard state: which variant-base path is active (I: plasmid+gene,
+        # II: WT+empty plasmid; III is the independent mutation extractor).
+        self._variant_base_path: str | None = None  # "I" | "II" | None
+        self._path2_wt_set: bool = False  # Path II: a WT sequence is present
+        # Path I: the gene selected on the plasmid and its (authoritative) protein.
+        self._path1_selected_feature: Any = None
+        self._path1_selected_protein: str = ""
         self._build()
 
     def _build(self) -> None:
@@ -75,7 +84,7 @@ class InputPage(ScrollableFrame):
         layout = self.layout()
         palette = self._app.active_palette
 
-        title = QLabel("User Input")
+        title = QLabel("New Project")
         title.setProperty("role", "heading")
         title.setStyleSheet(f"color: {palette.fg};")
         layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -83,133 +92,20 @@ class InputPage(ScrollableFrame):
         from primut.gui.theme import scale_factor
 
         s = scale_factor()
-        # WT sequence (DNA/RNA or protein). DNA/RNA is auto-converted to protein
-        # using the genetic-code table chosen in Settings.
-        seq_label = QLabel("Wild-type sequence (DNA, RNA, or protein — FASTA or raw)")
-        seq_label.setStyleSheet(f"color: {palette.fg};")
-        layout.addWidget(seq_label, alignment=Qt.AlignmentFlag.AlignLeft)
-        self._dna_box = PlaceholderTextEdit(placeholder=">wt\nATGCGT…  (or paste raw DNA/RNA/protein)")
-        self._dna_box.setFixedHeight(round(150 * s))
-        # A pasted/replaced sequence commits the previous variants and clears.
-        self._dna_box.textChanged.connect(self._on_dna_text_changed)
-        layout.addWidget(self._dna_box)
+        # ------------------------------------------------------------------
+        # New Project wizard: the variant base (WT) is created via one of three
+        # paths. Paths I and II are complementary (only one may set the base);
+        # path III (the mutation extractor) is independent.
+        # ------------------------------------------------------------------
+        self._base_tabs = QTabWidget()
+        self._base_tabs.addTab(self._build_path_i_tab(palette, s), "1 · Plasmid + gene")
+        self._base_tabs.addTab(self._build_path_ii_tab(palette, s), "2 · WT + empty plasmid")
+        self._base_tabs.addTab(self._build_path_iii_tab(palette, s), "3 · Mutation extractor")
+        layout.addWidget(self._base_tabs)
 
-        # Sequence source controls: upload file + PDB / UniProt retrieval.
-        source = QWidget()
-        source_layout = QHBoxLayout(source)
-        source_layout.setContentsMargins(0, 4, 0, 0)
-        source_layout.setSpacing(8)
-
-        upload_btn = QPushButton("Upload Sequence")
-        upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        upload_btn.setToolTip("Load a FASTA or plain sequence file into the box above")
-        upload_btn.clicked.connect(self._upload_sequence)
-        source_layout.addWidget(upload_btn)
-
-        pdb_label = QLabel("PDB code")
-        pdb_label.setStyleSheet(f"color: {palette.fg};")
-        source_layout.addWidget(pdb_label)
-        self._pdb_edit = QLineEdit()
-        self._pdb_edit.setPlaceholderText("e.g. 4HHB")
-        self._pdb_edit.setFixedWidth(round(90 * s))
-        self._pdb_edit.textChanged.connect(self._on_identifier_changed)
-        source_layout.addWidget(self._pdb_edit)
-
-        uniprot_label = QLabel("UniProt")
-        uniprot_label.setStyleSheet(f"color: {palette.fg};")
-        source_layout.addWidget(uniprot_label)
-        self._uniprot_edit = QLineEdit()
-        self._uniprot_edit.setPlaceholderText("e.g. P68871")
-        self._uniprot_edit.setFixedWidth(round(90 * s))
-        self._uniprot_edit.textChanged.connect(self._on_identifier_changed)
-        source_layout.addWidget(self._uniprot_edit)
-
-        uniparc_label = QLabel("UniParc")
-        uniparc_label.setStyleSheet(f"color: {palette.fg};")
-        source_layout.addWidget(uniparc_label)
-        self._uniparc_edit = QLineEdit()
-        self._uniparc_edit.setPlaceholderText("UniProt ID, e.g. P68871")
-        self._uniparc_edit.setFixedWidth(round(100 * s))
-        self._uniparc_edit.textChanged.connect(self._on_identifier_changed)
-        source_layout.addWidget(self._uniparc_edit)
-
-        fetch_btn = QPushButton("Fetch")
-        fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        fetch_btn.setToolTip("Retrieve the sequence from the RCSB (PDB), UniProt, or UniParc")
-        fetch_btn.clicked.connect(self._fetch_sequence)
-        source_layout.addWidget(fetch_btn)
-        source_layout.addStretch(1)
-        layout.addWidget(source)
-
-        # Start from a sequence already in the database (a constructed variant or
-        # a saved WT sequence): its DNA becomes the template for a *new* mutation
-        # series, so the user can build further mutations on top of an existing
-        # construct without re-entering or re-fetching the sequence.
-        db_seq = QWidget()
-        db_seq_layout = QHBoxLayout(db_seq)
-        db_seq_layout.setContentsMargins(0, 4, 0, 0)
-        db_seq_layout.setSpacing(8)
-        db_seq_label = QLabel("Start from saved sequence")
-        db_seq_label.setStyleSheet(f"color: {palette.fg};")
-        db_seq_layout.addWidget(db_seq_label)
-        self._db_sequences_combo = QComboBox()
-        self._db_sequences_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._db_sequences_combo.setToolTip(
-            "A sequence stored in the database (a databank variant or a saved WT sequence) "
-            "whose DNA can be loaded as the template for a new mutation series."
-        )
-        db_seq_layout.addWidget(self._db_sequences_combo, 1)
-        use_btn = QPushButton("Use as template")
-        use_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        use_btn.setToolTip(
-            "Load the selected sequence's DNA into the box above as the starting template "
-            "for a new mutation series (the previous sequence's variants are committed first)."
-        )
-        use_btn.clicked.connect(self._use_db_sequence)
-        db_seq_layout.addWidget(use_btn)
-        refresh_db_btn = QPushButton("Refresh")
-        refresh_db_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_db_btn.setToolTip("Reload the list of sequences stored in the database")
-        refresh_db_btn.clicked.connect(self._refresh_db_sequences)
-        db_seq_layout.addWidget(refresh_db_btn)
-        layout.addWidget(db_seq)
+        # Refresh the saved-sequence list (Path II) and the WT-dependent gating.
         self._refresh_db_sequences()
-
-        # Plasmid for gene insertion: upload a map, pick the insertion point on
-        # the zoomable circular map, and the first/last primers are designed with
-        # the real plasmid flanking DNA (the DNA is the single source of truth;
-        # no amino-acid sequence is used for primer design).
-        plasmid = QWidget()
-        plasmid_layout = QHBoxLayout(plasmid)
-        plasmid_layout.setContentsMargins(0, 4, 0, 0)
-        plasmid_layout.setSpacing(10)
-        plasmid_left = QWidget()
-        plasmid_left_layout = QVBoxLayout(plasmid_left)
-        plasmid_left_layout.setContentsMargins(0, 0, 0, 0)
-        plasmid_left_layout.setSpacing(6)
-        plasmid_title = QLabel("Plasmid (gene insertion)")
-        plasmid_title.setStyleSheet(f"color: {palette.fg};")
-        plasmid_left_layout.addWidget(plasmid_title)
-        upload_vec_btn = QPushButton("Upload plasmid map")
-        upload_vec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        upload_vec_btn.setToolTip(
-            "Load a GenBank/EMBL/FASTA plasmid map. Its flanking DNA is used for "
-            "the first and last primers of the gene-insertion design."
-        )
-        upload_vec_btn.clicked.connect(self._upload_plasmid)
-        plasmid_left_layout.addWidget(upload_vec_btn)
-        self._insertion_label = QLabel("Insertion point: not set")
-        self._insertion_label.setStyleSheet(f"color: {palette.fg_secondary};")
-        self._insertion_label.setWordWrap(True)
-        plasmid_left_layout.addWidget(self._insertion_label)
-        plasmid_left_layout.addStretch(1)
-        plasmid_layout.addWidget(plasmid_left, 1)
-        self._plasmid_map = PlasmidMapWidget()
-        map_size = round(240 * s)
-        self._plasmid_map.setFixedSize(map_size, map_size)
-        self._plasmid_map.position_selected.connect(self._on_insertion_selected)
-        plasmid_layout.addWidget(self._plasmid_map, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(plasmid)
+        self._update_base_tab_state()
 
         # Sequence view: coloured, clickable boxes. Hidden until a sequence is
         # loaded / fetched, then shown automatically.
@@ -236,62 +132,6 @@ class InputPage(ScrollableFrame):
         self._mutations_box = PlaceholderTextEdit(placeholder="N123G,L58A\nK2N")
         self._mutations_box.setFixedHeight(round(120 * s))
         layout.addWidget(self._mutations_box)
-
-        # Mutation extractor: align a variant protein FASTA against a WT sequence
-        # and add the extracted mutations to the list above (one variant per line).
-        extract = QWidget()
-        extract_layout = QVBoxLayout(extract)
-        extract_layout.setContentsMargins(round(8 * s), round(6 * s), round(8 * s), round(6 * s))
-        extract_layout.setSpacing(4)
-        extract.setStyleSheet(
-            f"background: {palette.bg_secondary}; border: 1px solid {palette.border}; border-radius: 6px;"
-        )
-        ext_title = QLabel("Extract mutations from a variant FASTA")
-        ext_title.setStyleSheet(f"color: {palette.fg}; font-weight: bold;")
-        extract_layout.addWidget(ext_title)
-
-        ext_row = QWidget()
-        ext_row_layout = QHBoxLayout(ext_row)
-        ext_row_layout.setContentsMargins(0, 0, 0, 0)
-        ext_row_layout.setSpacing(8)
-        ext_row_layout.addWidget(QLabel("WT sequence:"))
-        self._extract_wt_combo = QComboBox()
-        self._extract_wt_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._extract_wt_combo.setToolTip(
-            "The wild-type sequence the variant FASTA is aligned against (from the box above or the database)."
-        )
-        ext_row_layout.addWidget(self._extract_wt_combo, 1)
-        refresh_ext_btn = QPushButton("Refresh")
-        refresh_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_ext_btn.setToolTip("Reload the list of usable wild-type sequences")
-        refresh_ext_btn.clicked.connect(self._refresh_extract_sequences)
-        ext_row_layout.addWidget(refresh_ext_btn)
-        extract_layout.addWidget(ext_row)
-
-        ext_fasta_row = QWidget()
-        ext_fasta_row_layout = QHBoxLayout(ext_fasta_row)
-        ext_fasta_row_layout.setContentsMargins(0, 0, 0, 0)
-        ext_fasta_row_layout.setSpacing(8)
-        ext_fasta_row_layout.addWidget(QLabel("Variant FASTA:"))
-        self._extract_fasta_edit = QLineEdit()
-        self._extract_fasta_edit.setPlaceholderText("Path to the variant protein FASTA (one or more sequences)")
-        ext_fasta_row_layout.addWidget(self._extract_fasta_edit, 1)
-        choose_ext_btn = QPushButton("Choose FASTA")
-        choose_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        choose_ext_btn.clicked.connect(self._choose_extract_fasta)
-        ext_fasta_row_layout.addWidget(choose_ext_btn)
-        extract_ext_btn = QPushButton("Extract & add")
-        extract_ext_btn.setProperty("role", "primary")
-        extract_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        extract_ext_btn.setToolTip(
-            "Align each variant FASTA sequence against the WT and add the extracted "
-            "mutations to the list above (one variant per line)."
-        )
-        extract_ext_btn.clicked.connect(self._extract_and_add)
-        ext_fasta_row_layout.addWidget(extract_ext_btn)
-        extract_layout.addWidget(ext_fasta_row)
-        layout.addWidget(extract)
-        self._refresh_extract_sequences()
 
         # Parameters
         params = QWidget()
@@ -378,6 +218,584 @@ class InputPage(ScrollableFrame):
         actions_layout.addWidget(self._status_label)
         layout.addWidget(actions)
         layout.addStretch(1)
+
+    # ------------------------------------------------------------------
+    # New Project wizard: the three variant-base tabs
+    # ------------------------------------------------------------------
+
+    def _build_path_i_tab(self, palette: Any, s: float) -> QWidget:
+        """
+        Build Path I: a full-screen, scalable plasmid map for a plasmid with a gene.
+
+        The user uploads the GenBank plasmid, selects the gene, and presses
+        **Done** to commit the variant base (the gene CDS).
+
+        :param palette: the active colour palette.
+        :param s: the UI scale factor.
+        :return: the tab widget.
+        """
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(6)
+
+        hint = QLabel(
+            "Upload an annotated plasmid (GenBank recommended) that already contains the gene of "
+            "interest. Select the gene on the map, then press Done."
+        )
+        hint.setStyleSheet(f"color: {palette.fg_secondary};")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+
+        # A full-screen, scalable plasmid map (the same widget the full Plasmid page uses).
+        self._path1_plasmid_map = PlasmidMapWidget()
+        self._path1_plasmid_map.set_show_bases(True)
+        map_scroll = QScrollArea()
+        map_scroll.setWidget(self._path1_plasmid_map)
+        map_scroll.setWidgetResizable(True)
+        map_scroll.setFixedHeight(round(560 * s))
+        lay.addWidget(map_scroll, 1)
+
+        # Gene selection: pick the annotated CDS/gene, or "Find gene" from a FASTA.
+        gene_row = QWidget()
+        gene_row_lay = QHBoxLayout(gene_row)
+        gene_row_lay.setSpacing(8)
+        gene_row_lay.addWidget(QLabel("Gene:"))
+        self._path1_gene_combo = QComboBox()
+        self._path1_gene_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._path1_gene_combo.setToolTip(
+            "The gene of interest, chosen from the plasmid's annotated CDS/gene features."
+        )
+        self._path1_gene_combo.currentIndexChanged.connect(self._on_path1_gene_selected)
+        gene_row_lay.addWidget(self._path1_gene_combo, 1)
+        find_btn = QPushButton("Find gene")
+        find_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        find_btn.setToolTip("Upload a protein FASTA to locate + mark the matching gene and check the annotation.")
+        find_btn.clicked.connect(self._path1_find_gene)
+        gene_row_lay.addWidget(find_btn)
+        lay.addWidget(gene_row)
+
+        # Upload + Done row.
+        action_row = QWidget()
+        action_row_lay = QHBoxLayout(action_row)
+        action_row_lay.setSpacing(8)
+        upload_btn = QPushButton("Upload plasmid (GenBank)")
+        upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        upload_btn.setToolTip("Load an annotated plasmid that contains the gene of interest.")
+        upload_btn.clicked.connect(self._path1_upload_plasmid)
+        action_row_lay.addWidget(upload_btn)
+        action_row_lay.addStretch(1)
+        self._path1_done_btn = QPushButton("Done")
+        self._path1_done_btn.setProperty("role", "primary")
+        self._path1_done_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._path1_done_btn.setToolTip("Commit the selected gene as the project's variant base (WT).")
+        self._path1_done_btn.setEnabled(False)
+        self._path1_done_btn.clicked.connect(self._path1_done)
+        action_row_lay.addWidget(self._path1_done_btn)
+        lay.addWidget(action_row)
+        return tab
+
+    def _build_path_ii_tab(self, palette: Any, s: float) -> QWidget:
+        """
+        Build Path II: separate WT sequence/FASTA input + upload of an empty plasmid.
+
+        The empty-plasmid upload is enabled only once a WT sequence is present. Once
+        both are set, "Open plasmid" shows the full plasmid view for choosing the
+        insertion location; "Insert WT" splices the WT into the plasmid (visually)
+        and saves the construct.
+
+        :param palette: the active colour palette.
+        :param s: the UI scale factor.
+        :return: the tab widget.
+        """
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(6)
+
+        # WT sequence input (DNA/RNA/protein — FASTA or raw).
+        seq_label = QLabel("Wild-type sequence (DNA, RNA, or protein — FASTA or raw)")
+        seq_label.setStyleSheet(f"color: {palette.fg};")
+        lay.addWidget(seq_label, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._dna_box = PlaceholderTextEdit(placeholder=">wt\nATGCGT…  (or paste raw DNA/RNA/protein)")
+        self._dna_box.setFixedHeight(round(150 * s))
+        self._dna_box.textChanged.connect(self._on_dna_text_changed)
+        lay.addWidget(self._dna_box)
+
+        # Sequence source controls: upload file + PDB / UniProt / UniParc retrieval.
+        source = QWidget()
+        source_layout = QHBoxLayout(source)
+        source_layout.setContentsMargins(0, 4, 0, 0)
+        source_layout.setSpacing(8)
+        upload_btn = QPushButton("Upload Sequence")
+        upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        upload_btn.setToolTip("Load a FASTA or plain sequence file into the box above")
+        upload_btn.clicked.connect(self._upload_sequence)
+        source_layout.addWidget(upload_btn)
+        self._pdb_edit = QLineEdit()
+        self._pdb_edit.setPlaceholderText("e.g. 4HHB")
+        self._pdb_edit.setFixedWidth(round(100 * s))
+        self._pdb_edit.textChanged.connect(self._on_identifier_changed)
+        self._uniprot_edit = QLineEdit()
+        self._uniprot_edit.setPlaceholderText("e.g. P68871")
+        self._uniprot_edit.setFixedWidth(round(100 * s))
+        self._uniprot_edit.textChanged.connect(self._on_identifier_changed)
+        self._uniparc_edit = QLineEdit()
+        self._uniparc_edit.setPlaceholderText("UniProt ID, e.g. P68871")
+        self._uniparc_edit.setFixedWidth(round(100 * s))
+        self._uniparc_edit.textChanged.connect(self._on_identifier_changed)
+        for label, edit in (
+            ("PDB code", self._pdb_edit),
+            ("UniProt", self._uniprot_edit),
+            ("UniParc", self._uniparc_edit),
+        ):
+            lbl = QLabel(label)
+            lbl.setStyleSheet(f"color: {palette.fg};")
+            source_layout.addWidget(lbl)
+            source_layout.addWidget(edit)
+        fetch_btn = QPushButton("Fetch")
+        fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        fetch_btn.setToolTip("Retrieve the sequence from the RCSB (PDB), UniProt, or UniParc")
+        fetch_btn.clicked.connect(self._fetch_sequence)
+        source_layout.addWidget(fetch_btn)
+        source_layout.addStretch(1)
+        lay.addWidget(source)
+
+        # Start from a sequence already in the database.
+        db_seq = QWidget()
+        db_seq_layout = QHBoxLayout(db_seq)
+        db_seq_layout.setContentsMargins(0, 4, 0, 0)
+        db_seq_layout.setSpacing(8)
+        db_seq_label = QLabel("Start from saved sequence")
+        db_seq_label.setStyleSheet(f"color: {palette.fg};")
+        db_seq_layout.addWidget(db_seq_label)
+        self._db_sequences_combo = QComboBox()
+        self._db_sequences_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._db_sequences_combo.setToolTip(
+            "A sequence stored in the database (a databank variant or a saved WT sequence) "
+            "whose DNA can be loaded as the template for a new mutation series."
+        )
+        db_seq_layout.addWidget(self._db_sequences_combo, 1)
+        use_btn = QPushButton("Use as template")
+        use_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        use_btn.clicked.connect(self._use_db_sequence)
+        db_seq_layout.addWidget(use_btn)
+        refresh_db_btn = QPushButton("Refresh")
+        refresh_db_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        refresh_db_btn.clicked.connect(self._refresh_db_sequences)
+        db_seq_layout.addWidget(refresh_db_btn)
+        lay.addWidget(db_seq)
+
+        # Empty plasmid upload — gated on a WT sequence being present.
+        plasmid_row = QWidget()
+        plasmid_row_lay = QHBoxLayout(plasmid_row)
+        plasmid_row_lay.setSpacing(8)
+        plasmid_row_lay.addWidget(QLabel("Empty plasmid:"))
+        self._path2_plasmid_edit = QLineEdit()
+        self._path2_plasmid_edit.setPlaceholderText("Path to the empty plasmid (GenBank recommended, or FASTA)")
+        plasmid_row_lay.addWidget(self._path2_plasmid_edit, 1)
+        choose_vec_btn = QPushButton("Choose plasmid")
+        choose_vec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        choose_vec_btn.clicked.connect(self._path2_choose_plasmid)
+        plasmid_row_lay.addWidget(choose_vec_btn)
+        lay.addWidget(plasmid_row)
+        self._path2_plasmid_label = QLabel("Empty plasmid: not set (upload a WT sequence first)")
+        self._path2_plasmid_label.setStyleSheet(f"color: {palette.fg_secondary};")
+        self._path2_plasmid_label.setWordWrap(True)
+        lay.addWidget(self._path2_plasmid_label)
+
+        # Open-plasmid + Insert WT row.
+        insert_row = QWidget()
+        insert_row_lay = QHBoxLayout(insert_row)
+        insert_row_lay.setSpacing(8)
+        self._path2_open_btn = QPushButton("Open plasmid to choose insertion")
+        self._path2_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._path2_open_btn.setToolTip(
+            "Show the full plasmid view and click the backbone to set the WT insertion point."
+        )
+        self._path2_open_btn.setEnabled(False)
+        self._path2_open_btn.clicked.connect(self._path2_open_plasmid)
+        insert_row_lay.addWidget(self._path2_open_btn)
+        insert_row_lay.addStretch(1)
+        self._path2_insert_btn = QPushButton("Insert WT")
+        self._path2_insert_btn.setProperty("role", "primary")
+        self._path2_insert_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._path2_insert_btn.setToolTip("Splice the WT into the plasmid at the chosen site and save the construct.")
+        self._path2_insert_btn.setEnabled(False)
+        self._path2_insert_btn.clicked.connect(self._path2_insert_wt)
+        insert_row_lay.addWidget(self._path2_insert_btn)
+        lay.addWidget(insert_row)
+        return tab
+
+    def _build_path_iii_tab(self, palette: Any, s: float) -> QWidget:
+        """
+        Build Path III: the mutation extractor (WT protein + variant FASTA(s) → mutations).
+
+        :param palette: the active colour palette.
+        :param s: the UI scale factor.
+        :return: the tab widget.
+        """
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(4)
+
+        ext_title = QLabel("Extract mutations from a variant FASTA")
+        ext_title.setStyleSheet(f"color: {palette.fg}; font-weight: bold;")
+        lay.addWidget(ext_title)
+
+        ext_row = QWidget()
+        ext_row_layout = QHBoxLayout(ext_row)
+        ext_row_layout.setContentsMargins(0, 4, 0, 0)
+        ext_row_layout.setSpacing(8)
+        ext_row_layout.addWidget(QLabel("WT sequence:"))
+        self._extract_wt_combo = QComboBox()
+        self._extract_wt_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._extract_wt_combo.setToolTip(
+            "The wild-type sequence the variant FASTA is aligned against (from the WT box or the database)."
+        )
+        ext_row_layout.addWidget(self._extract_wt_combo, 1)
+        refresh_ext_btn = QPushButton("Refresh")
+        refresh_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        refresh_ext_btn.clicked.connect(self._refresh_extract_sequences)
+        ext_row_layout.addWidget(refresh_ext_btn)
+        lay.addWidget(ext_row)
+
+        ext_fasta_row = QWidget()
+        ext_fasta_row_layout = QHBoxLayout(ext_fasta_row)
+        ext_fasta_row_layout.setContentsMargins(0, 4, 0, 0)
+        ext_fasta_row_layout.setSpacing(8)
+        ext_fasta_row_layout.addWidget(QLabel("Variant FASTA:"))
+        self._extract_fasta_edit = QLineEdit()
+        self._extract_fasta_edit.setPlaceholderText("Path to the variant protein FASTA (one or more sequences)")
+        ext_fasta_row_layout.addWidget(self._extract_fasta_edit, 1)
+        choose_ext_btn = QPushButton("Choose FASTA")
+        choose_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        choose_ext_btn.clicked.connect(self._choose_extract_fasta)
+        ext_fasta_row_layout.addWidget(choose_ext_btn)
+        extract_ext_btn = QPushButton("Extract & add")
+        extract_ext_btn.setProperty("role", "primary")
+        extract_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        extract_ext_btn.setToolTip(
+            "Align each variant FASTA sequence against the WT and add the extracted "
+            "mutations to the list below (one variant per line)."
+        )
+        extract_ext_btn.clicked.connect(self._extract_and_add)
+        ext_fasta_row_layout.addWidget(extract_ext_btn)
+        lay.addWidget(ext_fasta_row)
+        lay.addStretch(1)
+        self._refresh_extract_sequences()
+        return tab
+
+    def _update_base_tab_state(self) -> None:
+        """
+        Enable/disable the Path II plasmid controls based on the WT state.
+
+        The empty-plasmid upload and the Open/Insert buttons are only usable once a
+        WT sequence is present (Path II requires the WT first).
+
+        :return: None.
+        """
+        wt_present = bool(self._last_dna.strip())
+        self._path2_wt_set = wt_present
+        # The "Open plasmid" + "Insert WT" buttons need a plasmid AND a position; the
+        # plasmid chooser is enabled once a WT is present.
+        self._path2_open_btn.setEnabled(wt_present and self._path2_plasmid_loaded())
+        self._path2_insert_btn.setEnabled(
+            wt_present and self._path2_plasmid_loaded() and self._insertion_position is not None
+        )
+        if not wt_present:
+            self._path2_plasmid_label.setText("Empty plasmid: upload a WT sequence first, then the plasmid.")
+
+    def _path2_plasmid_loaded(self) -> bool:
+        """Return True once Path II's empty plasmid has been parsed."""
+        return self._plasmid is not None
+
+    # ------------------------------------------------------------------
+    # Path I: plasmid + gene selection → commit the variant base (gene CDS)
+    # ------------------------------------------------------------------
+
+    def _path1_upload_plasmid(self) -> None:
+        """Upload an annotated plasmid (GenBank) that contains the gene of interest."""
+        from primut.core import plasmid_map
+
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Upload Annotated Plasmid",
+            "",
+            "Plasmid maps (*.gb *.gbk *.genbank *.embl);;FASTA (*.fasta *.fa);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            plasmid = plasmid_map.parse_plasmid(path)
+        except Exception as exc:
+            self._status_label.setText(f"Could not parse plasmid: {exc}")
+            return
+        self._plasmid = plasmid
+        self._insertion_position = None
+        self._path1_plasmid_map.set_plasmid(plasmid)
+        self._populate_path1_gene_combo()
+        genes = plasmid_map.gene_features(plasmid)
+        self._path1_done_btn.setEnabled(False)
+        self._status_label.setText(
+            f"Loaded plasmid {plasmid.name!r} — {len(genes)} annotated gene(s). Select the gene of interest."
+        )
+
+    def _populate_path1_gene_combo(self) -> None:
+        """Fill Path I's gene combo with the plasmid's annotated CDS/gene features."""
+        from primut.core import plasmid_map
+
+        self._path1_gene_combo.blockSignals(True)
+        self._path1_gene_combo.clear()
+        self._path1_gene_index: list[int] = []
+        if self._plasmid is None:
+            self._path1_gene_combo.addItem("(no plasmid loaded)")
+            self._path1_gene_combo.blockSignals(False)
+            return
+        genes = plasmid_map.gene_features(self._plasmid)
+        if not genes:
+            self._path1_gene_combo.addItem("(no annotated genes)")
+            self._path1_gene_combo.blockSignals(False)
+            return
+        for index, feature in enumerate(genes):
+            self._path1_gene_combo.addItem(f"{feature.name}  ·  {feature.location}")
+            self._path1_gene_index.append(index)
+        self._path1_gene_combo.setCurrentIndex(-1)
+        self._path1_gene_combo.blockSignals(False)
+
+    def _on_path1_gene_selected(self, index: int) -> None:
+        """Select the gene at the combo index (manual pick) and enable Done."""
+        from primut.core import plasmid_map
+
+        if index < 0 or index >= len(self._path1_gene_index) or self._plasmid is None:
+            return
+        genes = plasmid_map.gene_features(self._plasmid)
+        if index >= len(genes):
+            return
+        feature = genes[index]
+        table = int(self._app.config_manager.get_config().translation_table)
+        try:
+            protein = plasmid_map.translate_feature(self._plasmid, feature, table=table)
+        except ValueError:
+            protein = ""
+        self._path1_selected_feature = feature
+        self._path1_selected_protein = protein
+        self._path1_plasmid_map.set_selected_gene(feature.start, feature.end, "#F59E0B", feature.name or "gene")
+        self._path1_plasmid_map.set_gene_protein(protein)
+        self._path1_done_btn.setEnabled(True)
+        self._status_label.setText(f"Selected gene {feature.name!r} ({feature.location}). Press Done to commit.")
+
+    def _path1_find_gene(self) -> None:
+        """Upload a protein FASTA to find + mark the matching gene (annotation check)."""
+        from primut.core import plasmid_map
+        from primut.io.fasta import read_fasta_first
+
+        if self._plasmid is None:
+            self._status_label.setText("Upload a plasmid first.")
+            return
+        if not plasmid_map.gene_features(self._plasmid):
+            self._status_label.setText("No annotated genes on this plasmid to match against.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Find Gene — Protein FASTA", "", "Protein FASTA (*.fasta *.fa)")
+        if not path:
+            return
+        try:
+            _header, protein = read_fasta_first(path)
+        except Exception as exc:
+            self._status_label.setText(f"Could not read the protein FASTA: {exc}")
+            return
+        if not protein.strip():
+            self._status_label.setText("The protein FASTA is empty.")
+            return
+        table = int(self._app.config_manager.get_config().translation_table)
+        feature, identity = plasmid_map.find_gene_in_plasmid(self._plasmid, protein, table=table)
+        if feature is None:
+            self._status_label.setText("No gene feature matched the uploaded protein.")
+            return
+        # The uploaded protein is authoritative (priority over the annotation).
+        self._path1_selected_feature = feature
+        self._path1_selected_protein = protein.strip().upper()
+        self._path1_plasmid_map.set_selected_gene(feature.start, feature.end, "#F59E0B", feature.name or "gene")
+        self._path1_plasmid_map.set_gene_protein(self._path1_selected_protein)
+        self._sync_path1_gene_combo(feature)
+        self._path1_done_btn.setEnabled(True)
+        percent = identity * 100.0
+        if identity >= 0.95:
+            message = (
+                f"Found gene {feature.name!r} — {percent:.1f}% match. GenBank annotation looks correct. Press Done."
+            )
+        else:
+            message = (
+                f"Found gene {feature.name!r} — {percent:.1f}% match. Annotation may be off; uploaded protein used."
+            )
+        self._status_label.setText(message)
+
+    def _sync_path1_gene_combo(self, feature: Any) -> None:
+        """Move Path I's gene combo selection to the given feature (no re-trigger)."""
+        from primut.core import plasmid_map
+
+        if self._plasmid is None:
+            return
+        genes = plasmid_map.gene_features(self._plasmid)
+        for combo_index, gene in enumerate(genes):
+            if gene is feature:
+                self._path1_gene_combo.blockSignals(True)
+                self._path1_gene_combo.setCurrentIndex(combo_index)
+                self._path1_gene_combo.blockSignals(False)
+                return
+
+    def _path1_done(self) -> None:
+        """
+        Commit Path I's selected gene as the project's variant base (WT).
+
+        The gene CDS (DNA) is stored as a WT sequence tagged with the project name
+        so the visual variant designer can use it as the template for new variants.
+        """
+        from primut.core import plasmid_map
+        from primut.io import wt_io
+
+        feature = getattr(self, "_path1_selected_feature", None)
+        if self._plasmid is None or feature is None:
+            self._status_label.setText("Select a gene first.")
+            return
+        cds = plasmid_map.feature_cds(self._plasmid, feature)
+        if not cds:
+            self._status_label.setText("The selected gene has no CDS.")
+            return
+        project = self._project_edit.text().strip() or feature.name or "project"
+        wt_name = f"{project}_{feature.name}"
+        # Idempotent: only add if not already stored under this name.
+        if wt_io.get_wt_sequence(self._app.engine, wt_name) is None:
+            wt_io.add_wt_sequence(self._app.engine, wt_name, cds, protein=self._path1_selected_protein or None)
+        # Feed the CDS into the WT box so the variant designer works on it.
+        self._apply_sequence(cds, source=f"plasmid gene {feature.name}")
+        self._variant_base_path = "I"
+        self._status_label.setText(
+            f"Variant base set: gene {feature.name!r} ({len(cds)} bp) saved as WT {wt_name!r} for project {project!r}."
+        )
+        self._app.status(f"Variant base (gene {feature.name!r}) saved.")
+
+    # ------------------------------------------------------------------
+    # Path II: WT + empty plasmid → insert the WT into the plasmid
+    # ------------------------------------------------------------------
+
+    def _path2_choose_plasmid(self) -> None:
+        """Choose (and parse) Path II's empty plasmid; gated on a WT being present."""
+        from primut.core import plasmid_map
+
+        if not self._last_dna.strip():
+            self._status_label.setText("Upload a WT sequence first, then the empty plasmid.")
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose Empty Plasmid",
+            "",
+            "GenBank (*.gb *.gbk *.genbank);;FASTA (*.fasta *.fa *.fna);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            plasmid = plasmid_map.parse_plasmid(path)
+        except Exception as exc:
+            self._status_label.setText(f"Could not parse plasmid: {exc}")
+            return
+        self._plasmid = plasmid
+        self._insertion_position = None
+        self._path2_plasmid_edit.setText(path)
+        self._path2_plasmid_label.setText(
+            f"Empty plasmid: {plasmid.name!r} ({plasmid.length} bp). Open it to set the insertion site."
+        )
+        self._update_base_tab_state()
+        self._status_label.setText(f"Loaded empty plasmid {plasmid.name!r}. Open it to choose the WT insertion site.")
+
+    def _path2_open_plasmid(self) -> None:
+        """Open the full-screen Plasmid page for choosing the WT insertion location."""
+        if self._plasmid is None:
+            self._status_label.setText("Choose an empty plasmid first.")
+            return
+        from primut.gui.pages.plasmid_page import PlasmidPage
+
+        plasmid_page = self._app._page("PlasmidPage")
+        if isinstance(plasmid_page, PlasmidPage):
+            plasmid_page._enter_selection_mode(self._plasmid)
+        self._app.show_frame("PlasmidPage")
+        self._status_label.setText(
+            "On the Plasmid page: click the backbone to set the WT insertion point, then return here."
+        )
+
+    def _path2_insert_wt(self) -> None:
+        """
+        Splice the WT into Path II's plasmid at the chosen site (visually) and save it.
+
+        The full construct (plasmid + WT) is stored via the existing plasmid-construct
+        mechanism (role=plasmid) and the WT base is marked as set.
+        """
+        from primut.core import plasmid_map
+        from primut.gui.pages.plasmid_page import PlasmidPage
+
+        if self._plasmid is None:
+            self._status_label.setText("Choose an empty plasmid first.")
+            return
+        # Capture the insertion point chosen on the full Plasmid page (if the user
+        # set it there and then returned here).
+        if self._insertion_position is None:
+            plasmid_page = self._app._page("PlasmidPage")
+            if isinstance(plasmid_page, PlasmidPage):
+                self._insertion_position = plasmid_page._map.insertion_position()
+        if self._insertion_position is None:
+            self._status_label.setText("Open the plasmid and click the backbone to set the insertion point first.")
+            return
+        wt_dna = self._last_dna.strip()
+        if not wt_dna:
+            self._status_label.setText("No WT sequence to insert.")
+            return
+        # Ensure the WT in the box is DNA (translate protein → not possible; require DNA).
+        if set(wt_dna.upper()) <= set("ACGTU"):
+            gene = wt_dna.upper().replace("U", "T")
+        else:
+            self._status_label.setText("The WT must be a DNA sequence to insert into the plasmid.")
+            return
+        plasmid = self._plasmid
+        position = self._insertion_position
+        construct_dna = plasmid.sequence[:position] + gene + plasmid.sequence[position:]
+        project = self._project_edit.text().strip() or plasmid.name
+        construct_name = f"{project}_{plasmid.name}_wt_ins{position + 1}"
+        from primut.io import wt_io
+
+        meta = {
+            "plasmid_name": plasmid.name,
+            "insertion_position": position,
+            "gene": gene,
+            "gene_name": "WT",
+            "gene_length": len(gene),
+            "is_circular": plasmid.is_circular,
+            "construct_length": len(construct_dna),
+        }
+        import json
+
+        if wt_io.get_wt_sequence(self._app.engine, construct_name) is None:
+            wt_io.add_plasmid_construct(
+                self._app.engine,
+                construct_name,
+                construct_dna,
+                description=f"Empty plasmid {plasmid.name} with the WT inserted at position {position + 1}.",
+                plasmid_meta=json.dumps(meta),
+            )
+        self._variant_base_path = "II"
+        # Show the inserted WT on the Path I full map (visual confirmation).
+        self._path1_plasmid_map.set_plasmid(
+            plasmid_map.Plasmid(name=plasmid.name, sequence=plasmid.sequence, is_circular=plasmid.is_circular)
+        )
+        self._path1_plasmid_map.set_inserted_gene(position, position + len(gene), "#4CAF50", "WT")
+        self._status_label.setText(
+            f"Inserted WT into {plasmid.name!r} at position {position + 1}. Saved as {construct_name!r}."
+        )
+        self._app.status(f"WT inserted into plasmid; construct {construct_name!r} saved.")
+
+    def _on_dna_changed_gate(self) -> None:
+        """Re-run the Path II gating whenever the WT box changes (called from the box)."""
+        self._update_base_tab_state()
 
     # ------------------------------------------------------------------
     # Sequence sourcing: upload, fetch (PDB / UniProt), and auto-conversion
@@ -523,62 +941,6 @@ class InputPage(ScrollableFrame):
     # ------------------------------------------------------------------
     # Vector / plasmid upload + insertion-point selection (gene insertion)
     # ------------------------------------------------------------------
-
-    def _upload_plasmid(self) -> None:
-        """
-        Open a file picker and load a plasmid map for gene insertion.
-
-        The map (GenBank/EMBL/FASTA) is parsed with Biopython and rendered on the
-        zoomable circular map. Its flanking DNA (around the chosen insertion point)
-        is what the first and last primers are designed against.
-
-        :return: None.
-        """
-        from primut.core import plasmid_map
-
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Upload Plasmid Map",
-            "",
-            "Plasmid maps (*.gb *.gbk *.genbank *.embl *.fasta *.fa *.fna);;All files (*)",
-        )
-        if not path:
-            return
-        try:
-            plasmid = plasmid_map.parse_plasmid(path)
-        except Exception as exc:
-            self._status_label.setText(f"Could not parse plasmid map: {exc}")
-            return
-        self._plasmid = plasmid
-        self._insertion_position = None
-        self._plasmid_map.set_plasmid(plasmid)
-        self._update_insertion_label()
-        self._status_label.setText(
-            f"Loaded plasmid {plasmid.name!r} ({plasmid.length} bp, "
-            f"{'circular' if plasmid.is_circular else 'linear'}, "
-            f"{len(plasmid.features)} features). Click the map to set the insertion point."
-        )
-
-    def _on_insertion_selected(self, position: int) -> None:
-        """
-        Record the insertion point chosen on the plasmid map.
-
-        :param position: the 0-based sequence position the user clicked.
-        :return: None.
-        """
-        self._insertion_position = position
-        self._update_insertion_label()
-        if self._plasmid is not None:
-            self._status_label.setText(f"Insertion point set at position {position} of {self._plasmid.name!r}.")
-
-    def _update_insertion_label(self) -> None:
-        """Update the insertion-point label to reflect the current state."""
-        if self._plasmid is None:
-            self._insertion_label.setText("Insertion point: no plasmid loaded")
-        elif self._insertion_position is None:
-            self._insertion_label.setText("Insertion point: not set (click the map)")
-        else:
-            self._insertion_label.setText(f"Insertion point: {self._insertion_position} / {self._plasmid.length} bp")
 
     def _plasmid_insertion_ready(self) -> bool:
         """Return whether a plasmid + insertion point are both set."""
@@ -1134,6 +1496,9 @@ class InputPage(ScrollableFrame):
             self._apply_sequence(new_content, source="paste")
         else:
             self._last_dna = new_content
+        # Path II gating: the empty-plasmid upload is enabled once a WT is present.
+        if getattr(self, "_path2_open_btn", None) is not None:
+            self._update_base_tab_state()
 
     def _commit_and_clear(self, keep_identifiers: bool = False) -> tuple[int, str | None]:
         """

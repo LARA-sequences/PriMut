@@ -35,7 +35,7 @@ class SelectionPage(ScrollableFrame):
     #: (title, description, target page class name).
     TASKS: tuple[tuple[str, str, str], ...] = (
         (
-            "User Input",
+            "New Project",
             "Paste the wild-type DNA sequence and your target mutations, then run the "
             "complete workflow: primers are designed and a stepwise mutagenesis protocol "
             "is planned automatically.",
@@ -248,7 +248,7 @@ class SelectionPage(ScrollableFrame):
             workflows = []
 
         if not workflows:
-            empty = WrappingLabel("No saved workflows yet. Run one from User Input and it will appear here.")
+            empty = WrappingLabel("No saved workflows yet. Run one from New Project and it will appear here.")
             empty.setWordWrap(True)
             palette = self._app.active_palette
             empty.setStyleSheet(

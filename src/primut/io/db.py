@@ -67,7 +67,7 @@ class Variant(_RecordBase, table=True):
     mutations: str = Field(default="", index=True)
     dna: str | None = Field(default=None)
     wt_label: str | None = Field(default=None)
-    #: The project this variant belongs to (entered on the User Input page).
+    #: The project this variant belongs to (entered on the New Project page).
     project: str | None = Field(default=None, index=True)
     #: The label of the parent variant this one was generated from (the template it
     #: was mutated from). Records the mutagenesis tree so a corrected strategy is

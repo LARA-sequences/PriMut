@@ -170,7 +170,7 @@ def test_slice_page_uses_horizontal_tm_sliders(app_instance, qapp) -> None:
 
 
 def test_input_page_has_sequence_source_widgets(app_instance) -> None:
-    """The User Input page exposes upload, PDB, and UniProt sequence sources."""
+    """The New Project page exposes upload, PDB, and UniProt sequence sources."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
@@ -326,27 +326,146 @@ def test_input_page_plasmid_ready_and_flank_capture(app_instance, qapp) -> None:
     assert page._capture_plasmid_flanks() == ("", "")
     page._plasmid = _test_plasmid()
     page._insertion_position = 50
-    page._update_insertion_label()
     qapp.processEvents()
     assert page._plasmid_insertion_ready()
     upstream, downstream = page._capture_plasmid_flanks()
     # Default flank is 30 bp; position 50 → upstream is seq[20:50], downstream seq[50:80].
     assert upstream == "A" * 20 + "G" * 10  # seq[20:50]
     assert downstream == "G" * 30  # seq[50:80]
-    assert "50" in page._insertion_label.text()
 
 
-def test_input_page_insertion_selected_updates_label(app_instance, qapp) -> None:
-    """Selecting a position on the map records it and updates the label."""
+def test_input_page_insertion_position_recorded(app_instance, qapp) -> None:
+    """A recorded insertion position + plasmid make the page 'ready' for flanks."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
     page._plasmid = _test_plasmid()
-    page._on_insertion_selected(70)
+    page._insertion_position = 70
     qapp.processEvents()
     assert page._insertion_position == 70
-    assert "70" in page._insertion_label.text()
+    assert page._plasmid_insertion_ready()
+
+
+def test_input_page_has_three_wizard_tabs(app_instance, qapp) -> None:
+    """The New Project page exposes the three variant-base tabs (I, II, III)."""
+    from PySide6.QtWidgets import QTabWidget
+
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    assert page._base_tabs is not None
+    tabs = [page._base_tabs.tabText(i) for i in range(page._base_tabs.count())]
+    assert tabs == ["1 · Plasmid + gene", "2 · WT + empty plasmid", "3 · Mutation extractor"]
+    # The path I full-screen map and path II controls exist.
+    assert page._path1_plasmid_map is not None
+    assert page._path1_done_btn is not None
+    assert page._path2_insert_btn is not None
+    del QTabWidget
+
+
+def test_input_page_path_i_select_gene_and_done_saves_wt(app_instance, qapp) -> None:
+    """Path I: upload a plasmid, select a gene, Done saves the gene CDS as a WT."""
+    from primut.gui.pages.input_page import InputPage
+    from primut.io import wt_io
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # Simulate an uploaded annotated plasmid with a known CDS (gfp).
+    page._plasmid = _test_plasmid_with_gene()
+    page._path1_plasmid_map.set_plasmid(page._plasmid)
+    page._populate_path1_gene_combo()
+    qapp.processEvents()
+    assert page._path1_gene_combo.count() == 1
+    page._path1_gene_combo.setCurrentIndex(0)  # select the gfp gene
+    qapp.processEvents()
+    assert page._path1_done_btn.isEnabled()
+    assert page._path1_selected_feature is not None
+    page._project_edit.setText("TESTPROJ")
+    page._path1_done()
+    qapp.processEvents()
+    # The WT is saved and the CDS is loaded into the box for the variant designer.
+    wt = wt_io.get_wt_sequence(app_instance.engine, "TESTPROJ_gfp")
+    assert wt is not None
+    assert wt.dna == "ATG" + "GAA" * 8 + "TAA"
+    assert page._variant_base_path == "I"
+    assert "TESTPROJ_gfp" in page._status_label.text()
+
+
+def test_input_page_path_ii_wt_gates_plasmid_upload(app_instance, qapp, tmp_path) -> None:
+    """Path II: the empty-plasmid upload is refused until a WT sequence is present."""
+    from primut.core import plasmid_map
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # No WT yet → the gate refuses the plasmid.
+    assert page._last_dna == ""
+    fasta = tmp_path / "empty_plasmid.fasta"
+    fasta.write_text(">v\n" + "ACGT" * 50 + "\n", encoding="utf-8")
+    from unittest.mock import patch
+
+    with patch("primut.gui.pages.input_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
+        page._path2_choose_plasmid()
+    qapp.processEvents()
+    assert page._plasmid is None  # refused: no WT
+    assert "WT sequence first" in page._status_label.text()
+    # Now set a WT (DNA) → the plasmid is accepted.
+    page._last_dna = "ATG" + "GAA" * 8 + "TAA"
+    page._update_base_tab_state()
+    with patch("primut.gui.pages.input_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
+        page._path2_choose_plasmid()
+    qapp.processEvents()
+    assert page._plasmid is not None  # accepted: WT present
+    assert page._path2_open_btn.isEnabled()
+    del plasmid_map
+
+
+def test_input_page_path_ii_insert_wt_saves_construct(app_instance, qapp) -> None:
+    """Path II: inserting the WT into the plasmid saves a role=plasmid construct."""
+    from primut.gui.pages.input_page import InputPage
+    from primut.io import wt_io
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # WT DNA + an empty plasmid + a chosen insertion point.
+    wt_dna = "ATG" + "GAA" * 8 + "TAA"
+    page._last_dna = wt_dna
+    page._plasmid = _test_plasmid()  # 120 bp circular
+    page._insertion_position = 50
+    page._project_edit.setText("TESTPROJ")
+    page._path2_insert_wt()
+    qapp.processEvents()
+    # The construct is stored (role=plasmid) and the WT base is marked as set.
+    assert page._variant_base_path == "II"
+    construct = wt_io.get_wt_sequence(app_instance.engine, "TESTPROJ_TESTV_wt_ins51")
+    assert construct is not None
+    # The construct is the plasmid with the WT spliced in at position 50.
+    expected = _test_plasmid().sequence[:50] + wt_dna + _test_plasmid().sequence[50:]
+    assert construct.dna == expected
+    # The inserted WT is shown on the path I full map (visual confirmation).
+    assert page._path1_plasmid_map.inserted_gene() is not None
+
+
+def test_input_page_paths_i_ii_mutually_exclusive(app_instance, qapp) -> None:
+    """Setting the base via one path records it; the other path's action is independent."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # Completing Path I marks the base as path I.
+    page._plasmid = _test_plasmid_with_gene()
+    page._populate_path1_gene_combo()
+    page._path1_gene_combo.setCurrentIndex(0)
+    page._path1_done_btn.setEnabled(True)
+    page._project_edit.setText("TESTPROJ")
+    page._path1_done()
+    qapp.processEvents()
+    assert page._variant_base_path == "I"
+    # Path III (the mutation extractor) is independent and remains usable.
+    assert page._extract_fasta_edit is not None
+    assert page._extract_wt_combo is not None
 
 
 def test_input_page_plasmid_primers_carry_flanks(app_instance, qapp) -> None:
@@ -535,7 +654,7 @@ def test_input_page_mutation_added_to_box(app_instance, qapp) -> None:
 
 
 def test_input_page_has_uniparc_input(app_instance) -> None:
-    """The User Input page exposes a UniParc sequence-source field."""
+    """The New Project page exposes a UniParc sequence-source field."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
@@ -632,7 +751,7 @@ def test_help_panel_shows_current_page(app_instance, qapp) -> None:
     qapp.processEvents()
     app_instance._expand_help()
     qapp.processEvents()
-    assert "User Input" in app_instance._help_panel._title_label.text()
+    assert "New Project" in app_instance._help_panel._title_label.text()
     # Navigate to another page while the panel is open: the help refreshes.
     app_instance.show_frame("PrimerPage")
     qapp.processEvents()

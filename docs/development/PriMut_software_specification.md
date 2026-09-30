@@ -39,7 +39,7 @@ PriMut addresses a practical gap in the protein-engineering workflow: while seve
 
 ---
 
-## 2. User Input & Template Validation
+## 2. New Project & Template Validation
 
 ### 2.1 Required inputs
 PriMut expects three inputs to begin a mutagenesis project:
@@ -204,7 +204,7 @@ class Variant(_RecordBase, SQLModel, table=True):
     mutations: str = Field(default="", index=True)    # comma-separated, e.g. "N123G, P18A"
     dna: str | None = None                            # resulting DNA sequence (optional)
     wt_label: str | None = None                       # -> WildtypeSequence.name
-    project: str | None = Field(default=None, index=True)  # project name (User Input)
+    project: str | None = Field(default=None, index=True)  # project name (New Project)
 
 class WildtypeSequence(_RecordBase, SQLModel, table=True):
     """A stored wild-type (template) DNA sequence — the reference frame."""
@@ -239,7 +239,7 @@ Tables, columns, indexes, and uniqueness constraints are all derived from the cl
 
 **Database location.** The database file is `~/.primut/primut.db` by default. The path can be overridden with the **`PRIMUT_DB_PATH`** environment variable (used by the test-suite and for portable installs).
 
-**Saved workflows.** Every "Run Complete Workflow" from the GUI is persisted as a `Workflow` row (upserted by name, auto-named `<prefix> <YYYYmmdd-HHMMSS>` and uniquified). The row stores the complete input state — sequence, its PDB/UniProt provenance, target mutations, prefix, max-mutations-per-step, and protocol mode — plus the generated result as `protocol_json` (a `Protocol` JSON round-trip) and `html` (the rendered self-contained document). A saved workflow can be **recalled** at any time: its inputs are restored on the User Input page and its stored protocol is re-shown on the Protocol Results page without re-running the design.
+**Saved workflows.** Every "Run Complete Workflow" from the GUI is persisted as a `Workflow` row (upserted by name, auto-named `<prefix> <YYYYmmdd-HHMMSS>` and uniquified). The row stores the complete input state — sequence, its PDB/UniProt provenance, target mutations, prefix, max-mutations-per-step, and protocol mode — plus the generated result as `protocol_json` (a `Protocol` JSON round-trip) and `html` (the rendered self-contained document). A saved workflow can be **recalled** at any time: its inputs are restored on the New Project page and its stored protocol is re-shown on the Protocol Results page without re-running the design.
 
 > **Two models, deliberately.** A `WildtypeSequence` (the *template* / reference frame) and a `Variant` (a *constructed mutant* built from a template) are different entities, linked by `Variant.wt_label → WildtypeSequence.name`. They are **not** merged into a single table with a `kind` discriminator: that would require NULL `mutations` on every wild-type row, NULL `protein` on most variants, and would turn the template→variant reference into a same-table self-join. The shared `_RecordBase` keeps the common fields DRY.
 
@@ -247,7 +247,7 @@ Tables, columns, indexes, and uniqueness constraints are all derived from the cl
 At the start of a new project, PriMut queries the database to identify existing variants matching the new targets — either as final variants (no re-synthesis needed) or as intermediate templates (reducing steps). This supports the iterative nature of machine-learning-guided engineering campaigns where successive prediction rounds target overlapping mutation sets.
 
 ### 5.2 GUI management
-The **Variant Databank** page is organised around **projects** (the `variant.project` name entered on the User Input page). It **first lists all available projects** with their variant counts; variants with no project are grouped under an *(unassigned)* entry.
+The **Variant Databank** page is organised around **projects** (the `variant.project` name entered on the New Project page). It **first lists all available projects** with their variant counts; variants with no project are grouped under an *(unassigned)* entry.
 
 - **Selecting a project** opens a high-performance **sequence alignment** of that project's variants: one row per variant (labelled), one column per residue, each cell coloured by a configurable scheme (§5A.4). All variants share the same wild-type, so they are aligned column-for-column (each variant's sequence is the WT sequence with its mutations applied).
 - **Full gene, DNA/Protein toggle.** By default the alignment shows each variant's full **protein** translation. A **DNA/Protein** button (next to *Clear selection*) toggles the alignment to the full **DNA (nucleotide) sequence** of each variant — the WT template with its codons changed — so the entire gene is visible. The toggle is disabled when no DNA is stored for the project.
@@ -303,8 +303,8 @@ Before the window is created, PriMut runs a **pre-flight display probe** (`primu
   - *SLiCE / Gibson assembly* — the actual ligation operation: two fragments with complementary overlapping ends that anneal and are ligated into a continuous product, plus a circular (plasmid) ring assembly.
 
   The diagrams are generated by a pure, GUI-free SVG module and always pair a shape, a line style, and a text label — never colour alone — so they remain legible under the colourblind-safe palettes and readable by a molecular-biology student.
-- **Clickable module selectors.** Each of the three strategy diagrams is a clickable widget: clicking a diagram opens the matching module (primer design → Primer page, build order → User Input, SLiCE → SLiCE Designer). A hover highlight and a "click a diagram to open that module" hint signal the interactivity.
-- **Task cards** for each major capability (User Input, Primer Design, Build Order, SLiCE Assembly, Variant Databank, Protocol Results), each with a plain-language explanation and a button that navigates to the matching page.
+- **Clickable module selectors.** Each of the three strategy diagrams is a clickable widget: clicking a diagram opens the matching module (primer design → Primer page, build order → New Project, SLiCE → SLiCE Designer). A hover highlight and a "click a diagram to open that module" hint signal the interactivity.
+- **Task cards** for each major capability (New Project, Primer Design, Build Order, SLiCE Assembly, Variant Databank, Protocol Results), each with a plain-language explanation and a button that navigates to the matching page.
 - **Recent workflows.** A list of the most recent saved workflow runs (§5), refreshed each time the page is shown. Each entry shows the workflow name, timestamp, variant prefix, target mutations, and its PDB/UniProt provenance, with a **Recall** button that restores the run's inputs and re-displays its stored protocol (no re-run required).
 
 The SVG diagrams are rasterised with Qt's native `QSvgRenderer` (no external rasteriser required), so they work on every platform. The window uses a narrow left menu with a wide content area so the diagrams render at a comfortable size. The headless CLI subcommands (`primer`, `protocol`, `export`, `check-display`) remain available for scripted use.

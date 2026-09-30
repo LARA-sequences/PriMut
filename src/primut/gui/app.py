@@ -47,7 +47,7 @@ class MutagenesisApp(QMainWindow):
     #: (display name, page class name) for the sidebar navigation.
     NAVIGATION: tuple[tuple[str, str], ...] = (
         ("Home", "SelectionPage"),
-        ("User Input", "InputPage"),
+        ("New Project", "InputPage"),
         ("Variant Databank", "DatabankPage"),
         ("Wildtype Protein", "WtProteinPage"),
         ("Variant Proteins", "VariantProteinPage"),
@@ -343,7 +343,7 @@ class MutagenesisApp(QMainWindow):
         """
         Recall a saved workflow: restore its inputs and re-show its protocol.
 
-        The User Input page is populated from the stored inputs, and if the
+        The New Project page is populated from the stored inputs, and if the
         workflow has a rendered protocol the Protocol Results page shows it and
         becomes the active page.
 

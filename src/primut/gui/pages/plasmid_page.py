@@ -19,7 +19,7 @@ at full size. The default workflow:
 
 The map is also interactive for the *insertion* use case: clicking the backbone
 selects an insertion position, and **Insert gene** splices the current WT gene
-(from the User Input page) into the plasmid at that site, storing the full-length
+(from the New Project page) into the plasmid at that site, storing the full-length
 construct in the DNA sequence databank (role = plasmid) and switching to a result
 view.
 
@@ -114,7 +114,7 @@ class PlasmidPage(ScrollableFrame):
         self._insert_button = QPushButton("Insert gene")
         self._insert_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._insert_button.setToolTip(
-            "Splice the current WT gene (User Input page) into the plasmid at the clicked position"
+            "Splice the current WT gene (New Project page) into the plasmid at the clicked position"
         )
         self._insert_button.setEnabled(False)
         self._insert_button.clicked.connect(self._insert_gene)
@@ -253,7 +253,7 @@ class PlasmidPage(ScrollableFrame):
         else:
             self._gene = ""
             self._gene_name = ""
-            self._gene_label.setText("Gene: not loaded (select a gene on the map, or set a WT DNA on User Input)")
+            self._gene_label.setText("Gene: not loaded (select a gene on the map, or set a WT DNA on New Project)")
         del wt_io
 
     def _sequence_name(self, input_page: Any) -> str:

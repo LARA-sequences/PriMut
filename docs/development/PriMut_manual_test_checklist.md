@@ -29,7 +29,7 @@ narrowed window).
 
 ## 3. Navigation
 
-- [ ] Clicking each sidebar entry (Home, User Input, Variant Databank, Protocol
+- [ ] Clicking each sidebar entry (Home, New Project, Variant Databank, Protocol
       Results, Primer, SLiCE Designer, Settings) switches to the correct page.
 - [ ] The **three clickable strategy diagrams** on the Home page jump to the
       matching module: primer diagram → Primer page, build-order diagram → User

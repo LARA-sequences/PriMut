@@ -68,7 +68,7 @@ class PrimerPage(ScrollableFrame):
             reverse=True,
         )
         if not candidates:
-            self._list.set_content("No primer sets yet. Run the workflow on the User Input page.")
+            self._list.set_content("No primer sets yet. Run the workflow on the New Project page.")
             return
         primer_sets = primer_sets_from_json(candidates[0])
         lines = [
