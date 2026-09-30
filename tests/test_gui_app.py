@@ -1485,3 +1485,37 @@ def test_alignment_cache_renders_at_device_pixel_ratio(app_instance, qapp, monke
     assert pm.devicePixelRatio() == 2.0
     assert pm.width() == 2 * view._grid_width()
     assert pm.height() == 2 * view._grid_height()
+
+
+def test_alignment_cells_not_double_scaled_on_hidpi(app_instance, qapp, monkeypatch) -> None:
+    """
+    At dpr>1 the cells land at logical×dpr (not logical×dpr²).
+
+    Guards against the regression where ``setDevicePixelRatio`` (which already
+    scales the painter) was combined with an extra ``painter.scale(dpr, dpr)``,
+    double-scaling the grid and clipping the right-hand columns on HiDPI.
+    """
+    from PySide6.QtGui import QColor
+
+    from primut.gui.alignment_colors import AlignmentColorScheme, get_alignment_color
+    from primut.gui.alignment_view import AlignmentView
+
+    # Column 0 is 'M' (a distinctive pink) in the RESIDUE scheme.
+    view = _alignment_view(app_instance, [("A", "M" + "K" * 20)])
+    monkeypatch.setattr(AlignmentView, "devicePixelRatioF", lambda self: 2.0)
+    view._render_grid()
+    pm = view._grid_pixmap
+    assert pm is not None
+    dpr = pm.devicePixelRatio()
+    img = pm.toImage()
+    lw, cw, hh, rh = view._label_width, view._col_width, view._header_height, view._row_height
+    expected = QColor(get_alignment_color("M", AlignmentColorScheme.RESIDUE, distinct=1, total=1))
+    # The 'M' cell fill (sampled slightly inside the cell, off the centred glyph)
+    # must sit at the logical cell position scaled by dpr exactly once.
+    cell_x = lw + cw // 2
+    cell_y = hh + rh // 2
+    px = img.pixelColor(int(cell_x * dpr), int(cell_y * dpr))
+    # The double-scaled (buggy) position would be ~dpr further right and clipped.
+    assert abs(px.red() - expected.red()) < 40 and abs(px.blue() - expected.blue()) < 40, (
+        f"M cell not at logical×dpr; got ({px.red()},{px.green()},{px.blue()}) expected ~{expected.name()}"
+    )

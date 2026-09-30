@@ -19,10 +19,13 @@ Performance (inspired by PyMol-style MSA viewers) and quality:
   outline plus a header chip. Nothing is re-blitted from the cache, so the
   selected columns remain pixel-identical to the rendered grid.
 
-A fixed-width (monospace) cell font keeps every residue in its own column, and
-rounded cells + subtle row banding make the grid legible at a glance. The
-one-letter code is always drawn on the cell, so no information is conveyed by
-colour alone.
+A fixed-width (monospace) cell font keeps every residue in its own column. Each
+cell is a small "card": a filled, rounded box with a 1px border in a darker
+shade of its own colour and a bold, centred one-letter code — the same boxed,
+defined look as the input-page sequence view. Subtle row banding, a ruler-style
+position header band, and a label-column divider keep the grid legible at a
+glance. The one-letter code is always drawn on the cell, so no information is
+conveyed by colour alone.
 """
 
 from __future__ import annotations
@@ -57,10 +60,10 @@ class AlignmentView(QWidget):
         self._selected: set[int] = set()  # selected column indices (0-based)
         self._distinct: list[int] = []  # distinct residue count per column
         self._grid_pixmap: QPixmap | None = None  # cached coloured grid
-        self._col_width: int = 18
-        self._row_height: int = 20
-        self._label_width: int = 140
-        self._header_height: int = 18
+        self._col_width: int = 22
+        self._row_height: int = 24
+        self._label_width: int = 150
+        self._header_height: int = 20
         self._set_geometry_sizes()
         # We repaint the entire rectangle (opaque background fill first), so let
         # Qt skip the off-screen composition for this widget.
@@ -150,10 +153,10 @@ class AlignmentView(QWidget):
         from primut.gui.theme import scale_factor
 
         s = scale_factor()
-        self._col_width = round(18 * s)
-        self._row_height = round(20 * s)
-        self._label_width = round(140 * s)
-        self._header_height = round(18 * s)
+        self._col_width = round(22 * s)
+        self._row_height = round(24 * s)
+        self._label_width = round(150 * s)
+        self._header_height = round(20 * s)
 
     # ------------------------------------------------------------------
     # Geometry
@@ -179,10 +182,10 @@ class AlignmentView(QWidget):
         return QSize(round(200 * s), round(120 * s))
 
     def _cell_rect(self, row: int, col: int) -> QRect:
-        """Return the rectangle of the cell at ``(row, col)`` (1px gap)."""
+        """Return the rectangle of the cell at ``(row, col)`` (2px gap)."""
         x = self._label_width + col * self._col_width
         y = self._header_height + row * self._row_height
-        return QRect(x, y, max(1, self._col_width - 1), max(1, self._row_height - 1))
+        return QRect(x, y, max(1, self._col_width - 2), max(1, self._row_height - 2))
 
     def _column_at(self, pos_x: float) -> int:
         """
@@ -219,18 +222,24 @@ class AlignmentView(QWidget):
         pixmap.fill(QColor(bg))
 
         painter = QPainter(pixmap)
-        painter.scale(dpr, dpr)  # draw in logical coordinates; output is dpr-scaled
+        # The pixmap's device-pixel-ratio already maps logical coordinates to
+        # device pixels (Qt scales the painter by ``dpr`` automatically), so we
+        # draw everything in logical coordinates and do NOT apply an extra
+        # ``painter.scale(dpr, dpr)`` — that would double-scale (dpr²), shifting
+        # and clipping the grid on high-DPI screens.
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
         s = scale_factor()
         cell_font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        cell_font.setPixelSize(max(8, round(12 * s)))
-        cell_font.setWeight(QFont.Weight.DemiBold)
+        cell_font.setPixelSize(max(9, round(13 * s)))
+        cell_font.setWeight(QFont.Weight.Bold)
         label_font = QFont()
         label_font.setPixelSize(max(8, round(11 * s)))
+        label_font.setWeight(QFont.Weight.DemiBold)
         header_font = QFont()
         header_font.setPixelSize(max(7, round(9 * s)))
+        header_font.setWeight(QFont.Weight.DemiBold)
 
         palette = self._palette
         band_color = QColor(palette.bg_secondary) if palette else QColor("#0f172a")
@@ -241,7 +250,13 @@ class AlignmentView(QWidget):
         total_rows = len(self._rows)
         total_cols = self.num_columns()
 
-        # Row bands (show through the 1px cell gaps and the label column) + labels.
+        # Header band: a subtle, slightly lighter strip that frames the position
+        # numbers (like a ruler) and separates the header from the grid.
+        header_band = QColor(palette.bg_secondary if palette else "#0f172a")
+        header_band = header_band.lighter(112)
+        painter.fillRect(QRect(0, 0, width, self._header_height), header_band)
+
+        # Row bands (show through the 2px cell gaps and the label column) + labels.
         for row in range(total_rows):
             y = self._header_height + row * self._row_height
             if row % 2 == 1:
@@ -249,28 +264,35 @@ class AlignmentView(QWidget):
             painter.setFont(label_font)
             painter.setPen(fg)
             painter.drawText(
-                QRect(0, y, self._label_width - 6, self._row_height),
+                QRect(8, y, self._label_width - 12, self._row_height),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 self._rows[row][0],
             )
 
-        # Position header (a number every tenth column, 1-based) + a baseline.
+        # Position header (a number every tenth column, 1-based).
         painter.setFont(header_font)
         for col in range(total_cols):
             if (col + 1) % 10 == 0:
                 x = self._label_width + col * self._col_width
                 painter.setPen(fg_secondary)
                 painter.drawText(
-                    QRect(x, 0, self._col_width, self._header_height - 1),
+                    QRect(x, 0, self._col_width, self._header_height - 2),
                     Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
                     str(col + 1),
                 )
+        # A baseline under the header and a vertical divider before the grid,
+        # both in the muted border colour.
         painter.setPen(border_color)
-        painter.drawLine(0, self._header_height - 1, width, self._header_height - 1)
+        painter.drawLine(0, self._header_height, width, self._header_height)
+        painter.drawLine(self._label_width, 0, self._label_width, height)
 
-        # Cells: rounded (or plain, for very large grids) with a centred residue.
+        # Cells: each is a small "card" — a filled, rounded (or plain, for very
+        # large grids) box with a 1px border in a darker shade of its own colour
+        # (the same boxed look as the input-page sequence view) and a bold,
+        # centred one-letter code.
         use_rounded = (total_rows * total_cols) <= self._ROUNDED_CELL_LIMIT
-        radius = max(2.0, 3.0 * s)
+        radius = max(2.0, 3.5 * s)
+        border_pen_width = max(1.0, 1.0 * s)
         painter.setFont(cell_font)
         total = total_rows
         for row in range(total_rows):
@@ -286,12 +308,16 @@ class AlignmentView(QWidget):
                     color = get_alignment_color(residue, scheme, distinct=distinct, total=total)
                     text = alignment_text_color(residue, scheme, distinct=distinct, total=total)
                 rect = self._cell_rect(row, col)
+                fill = QColor(color)
+                border = QPen(fill.darker(130), border_pen_width)
                 if use_rounded:
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(color))
+                    painter.setPen(border)
+                    painter.setBrush(fill)
                     painter.drawRoundedRect(QRectF(rect), radius, radius)
                 else:
-                    painter.fillRect(rect, QColor(color))
+                    painter.setPen(border)
+                    painter.setBrush(fill)
+                    painter.drawRect(rect)
                 painter.setPen(QColor(text))
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, residue)
 
@@ -361,11 +387,11 @@ class AlignmentView(QWidget):
 
         # Highlight: an accent ring around each selected column + a header chip.
         s = scale_factor()
-        ring = QPen(QColor(accent), 2)
+        ring = QPen(QColor(accent), max(1.5, 1.5 * s))
         chip = QColor(accent)
-        chip.setAlpha(200)
-        ring_radius = max(2.0, 3.0 * s)
-        chip_radius = max(2.0, 2.0 * s)
+        chip.setAlpha(210)
+        ring_radius = max(2.0, 3.5 * s)
+        chip_radius = max(2.0, 2.5 * s)
         for col in selected:
             x = self._label_width + col * self._col_width
             painter.setPen(ring)
@@ -374,7 +400,7 @@ class AlignmentView(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(chip)
             painter.drawRoundedRect(
-                QRectF(x + 2, 3, self._col_width - 4, self._header_height - 7), chip_radius, chip_radius
+                QRectF(x + 2, 2, self._col_width - 4, self._header_height - 5), chip_radius, chip_radius
             )
 
     def deviceChangeEvent(self, event: Any) -> None:
