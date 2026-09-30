@@ -1192,6 +1192,59 @@ def _seed_project_variants(app_instance, template_dna: str, project: str, labels
         databank_io.add_variant(app_instance.engine, label, muts, dna=template_dna, wt_label=project, project=project)
 
 
+def test_databank_has_correct_mutations_button(app_instance, qapp, template_dna) -> None:
+    """The databank page offers a 'Correct mutations' action."""
+    db = app_instance._page("DatabankPage")
+    assert isinstance(db, object) and hasattr(db, "_correct_mutations")
+    # The button is present in the actions row.
+    from PySide6.QtWidgets import QPushButton
+
+    texts = [btn.text() for btn in db.findChildren(QPushButton)]
+    assert "Correct mutations" in texts
+
+
+def test_correction_dialog_shows_missing_live(app_instance, qapp, template_dna) -> None:
+    """The dialog pre-fills the obtained box and recomputes missing live."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A,R5L")])
+    from primut.gui.dialogs import CorrectionDialog
+
+    dialog = CorrectionDialog(None, app_instance, "A-01")
+    qapp.processEvents()
+    # Pre-filled with the intended set.
+    assert dialog._obtained_entry.toPlainText().strip() == "K2N,L3A,R5L"
+    # Initially nothing is missing.
+    assert "none" in dialog._missing_label.text()
+    # Sequencing found only K2N -> L3A and R5L are missing.
+    dialog._obtained_entry.setPlainText("K2N")
+    qapp.processEvents()
+    dialog._update_missing()
+    assert "L3A" in dialog._missing_label.text()
+    assert "R5L" in dialog._missing_label.text()
+
+
+def test_correction_dialog_generate_and_save(app_instance, qapp, template_dna) -> None:
+    """Generating a pathway produces the missing-mutation plan; saving stores a workflow."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A,R5L")])
+    from primut.gui.dialogs import CorrectionDialog
+    from primut.io import workflow_io
+
+    dialog = CorrectionDialog(None, app_instance, "A-01")
+    qapp.processEvents()
+    dialog._obtained_entry.setPlainText("K2N,L3A")  # R5L failed
+    qapp.processEvents()
+    dialog._generate()
+    qapp.processEvents()
+    assert dialog._plan is not None
+    assert dialog._plan.missing_mutations == ["R5L"]
+    assert dialog._save_button.isEnabled()
+    assert "R5L" in dialog._result.toPlainText()
+    # Saving stores a recallable workflow named after the variant.
+    dialog._save()
+    qapp.processEvents()
+    names = [w.name for w in workflow_io.list_workflows(app_instance.engine)]
+    assert any("A-01 correction" in n for n in names)
+
+
 def test_databank_lists_projects(app_instance, qapp, template_dna) -> None:
     """The databank page first lists the distinct projects with counts."""
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])

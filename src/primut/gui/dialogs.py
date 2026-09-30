@@ -9,6 +9,7 @@ with a result.
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import Qt
@@ -173,6 +174,195 @@ class VariantEditorDialog(QDialog):
         if self._on_done is not None:
             self._on_done()
         self.close()
+
+
+class CorrectionDialog(QDialog):
+    """
+    Correction workflow for a partially-failed variant.
+
+    When sequencing of a constructed variant reveals that some target mutations
+    are missing, this dialog lets the user record the mutations that sequencing
+    actually **obtained** and generate a new generation **pathway** that starts
+    from the obtained product and introduces only the **missing** mutations —
+    re-iterating on the product until it carries the full intended set.
+
+    The pathway is computed by :func:`primut.core.correction.plan_correction`
+    (which reuses the primer generator and build-order planner) and can be saved
+    as a recallable workflow.
+    """
+
+    def __init__(self, parent: Any, app: object, variant_label: str, on_done: Callable[[], None] | None = None) -> None:
+        """
+        Create the correction dialog for a variant.
+
+        :param parent: the parent widget.
+        :param app: the main application.
+        :param variant_label: the label of the variant to correct.
+        :param on_done: callback invoked after the pathway is saved.
+        """
+        super().__init__(parent)
+        self.setWindowTitle(f"Correction pathway — {variant_label}")
+        self.resize(560, 520)
+        self._app = app
+        self._label = variant_label
+        self._on_done = on_done
+        self._plan: Any = None  # a core CorrectionPlan once generated
+        self._wt_dna = ""
+
+        from primut.io import databank_io
+
+        variant = databank_io.get_variant(_engine(self._app), variant_label)
+        intended = (variant.mutations or "").strip() if variant is not None else ""
+        self._wt_dna = (variant.dna or "") if variant is not None else ""
+
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Sequencing detected a missing mutation? Record the mutations that were "
+            "actually obtained, and PriMut will design a new pathway that starts from "
+            "the obtained product and adds only the missing mutations."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        intended_label = QLabel(f"Intended mutations:  {intended if intended else '(none)'}")
+        intended_label.setStyleSheet("color: #94a3b8;")
+        layout.addWidget(intended_label)
+
+        obtained_label = QLabel("Obtained mutations (confirmed by sequencing):")
+        layout.addWidget(obtained_label)
+        self._obtained_entry = QPlainTextEdit()
+        self._obtained_entry.setPlaceholderText("Comma-separated, e.g. K2N,L3A")
+        self._obtained_entry.setPlainText(intended)  # pre-fill with the intended set
+        self._obtained_entry.setFixedHeight(64)
+        self._obtained_entry.textChanged.connect(self._update_missing)
+        layout.addWidget(self._obtained_entry)
+
+        self._missing_label = QLabel("Missing mutations:  —")
+        self._missing_label.setWordWrap(True)
+        layout.addWidget(self._missing_label)
+        self._update_missing()
+
+        generate = QPushButton("Generate correction pathway")
+        generate.clicked.connect(self._generate)
+        layout.addWidget(generate)
+
+        self._result = QPlainTextEdit()
+        self._result.setReadOnly(True)
+        self._result.setPlaceholderText("The correction pathway will appear here.")
+        layout.addWidget(self._result, 1)
+
+        buttons = QHBoxLayout()
+        self._save_button = QPushButton("Save pathway as workflow")
+        self._save_button.setEnabled(False)
+        self._save_button.clicked.connect(self._save)
+        cancel = QPushButton("Close")
+        cancel.clicked.connect(self.close)
+        buttons.addWidget(self._save_button)
+        buttons.addStretch(1)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+
+    def _obtained_list(self) -> list[str]:
+        """Return the obtained mutations entered by the user (uppercase, stripped)."""
+        return [m.strip().upper() for m in self._obtained_entry.toPlainText().split(",") if m.strip()]
+
+    def _intended_list(self) -> list[str]:
+        """Return the variant's intended mutations (uppercase, stripped)."""
+        from primut.io import databank_io
+
+        variant = databank_io.get_variant(_engine(self._app), self._label)
+        intended = (variant.mutations or "").strip() if variant is not None else ""
+        return [m.strip().upper() for m in intended.split(",") if m.strip()]
+
+    def _update_missing(self) -> None:
+        """Recompute and display the missing mutations (intended − obtained)."""
+        from primut.core.correction import missing_mutations
+
+        missing = missing_mutations(self._intended_list(), self._obtained_list())
+        if missing:
+            self._missing_label.setText(f"Missing mutations:  {', '.join(missing)}")
+            self._missing_label.setStyleSheet("color: #f59e0b; font-weight: bold;")
+        else:
+            self._missing_label.setText("Missing mutations:  none — the product is complete")
+            self._missing_label.setStyleSheet("color: #22c55e;")
+
+    def _generate(self) -> None:
+        """Run the correction plan and display the resulting pathway."""
+        from primut.core.correction import missing_mutations, plan_correction
+        from primut.protocol_html import render_html
+
+        intended = self._intended_list()
+        obtained = self._obtained_list()
+        if not self._wt_dna:
+            self._result.setPlainText("No DNA template is stored for this variant, so a pathway cannot be designed.")
+            return
+        if not intended:
+            self._result.setPlainText("This variant has no intended mutations to correct.")
+            return
+        if not missing_mutations(intended, obtained):
+            self._result.setPlainText("No missing mutations — the product already carries every intended mutation.")
+            self._plan = None
+            self._save_button.setEnabled(False)
+            return
+        plan = plan_correction(self._label, intended, obtained, self._wt_dna)
+        self._plan = plan
+        self._result.setPlainText(_render_correction_summary(plan))
+        # Render the protocol HTML too (stored with the workflow on save).
+        self._plan_html = render_html(plan.protocol) if plan.protocol is not None else ""
+        self._save_button.setEnabled(True)
+
+    def _save(self) -> None:
+        """Save the generated correction pathway as a recallable workflow."""
+        from primut.io import workflow_io
+        from primut.protocol_html import render_html
+
+        if self._plan is None or self._plan.protocol is None:
+            return
+        plan = self._plan
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        name = workflow_io.unique_workflow_name(_engine(self._app), f"{self._label} correction {stamp}")
+        workflow_io.save_workflow(
+            _engine(self._app),
+            name=name,
+            dna=plan.template_dna,
+            mutations=",".join(plan.missing_mutations),
+            variant_prefix=f"{self._label}-fix-",
+            protocol=plan.protocol,
+            html=getattr(self, "_plan_html", "") or render_html(plan.protocol),
+        )
+        self._result.appendPlainText(f"\nSaved as workflow: {name}")
+        if self._on_done is not None:
+            self._on_done()
+
+
+def _render_correction_summary(plan: Any) -> str:
+    """
+    Render a human-readable summary of a correction plan.
+
+    :param plan: a :class:`primut.core.correction.CorrectionPlan`.
+    :return: a multi-line text description of the pathway and its primers.
+    """
+    lines: list[str] = []
+    lines.append(f"Correction for {plan.intended_label}")
+    lines.append(f"  Intended:   {', '.join(plan.intended_mutations) or '(none)'}")
+    lines.append(f"  Obtained:   {', '.join(plan.obtained_mutations) or '(none)'}")
+    lines.append(f"  Missing:    {', '.join(plan.missing_mutations) or '(none)'}")
+    lines.append("")
+    if plan.protocol is not None:
+        lines.append("Pathway:")
+        for round_ in plan.protocol.rounds:
+            for step in round_.steps:
+                added = ", ".join(step.mutations_added)
+                lines.append(f"  {step.parent_variant}  ->  {step.new_variant}   (+{added})")
+        lines.append("")
+    lines.append(
+        f"Primers for the missing mutations (designed against the obtained product, {len(plan.template_dna)} bp):"
+    )
+    for ps in plan.primer_sets:
+        lines.append(f"  [{ps.set_id}]  covers {', '.join(ps.mutations)}")
+        lines.append(f"    F  {ps.forward_primer}   (Tm {ps.forward_tm:.1f})")
+        lines.append(f"    R  {ps.reverse_primer}   (Tm {ps.reverse_tm:.1f})")
+    return "\n".join(lines)
 
 
 class PrimerEditorDialog(QDialog):

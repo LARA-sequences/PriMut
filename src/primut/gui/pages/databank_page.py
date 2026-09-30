@@ -136,6 +136,7 @@ class DatabankPage(ScrollableFrame):
             ("Print Labels", self._print_labels),
             ("Add Variants", self._add_variants),
             ("Edit Variants", self._edit_variants),
+            ("Correct mutations", self._correct_mutations),
         ]:
             button = QPushButton(text)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -385,3 +386,18 @@ class DatabankPage(ScrollableFrame):
         from primut.gui.dialogs import VariantEditorDialog
 
         VariantEditorDialog(self, self._app, labels[0], self._refresh_variants)
+
+    def _correct_mutations(self) -> None:
+        """
+        Open the correction workflow for the first selected variant.
+
+        The dialog records the mutations sequencing actually obtained and designs
+        a new pathway that starts from the obtained product and adds only the
+        missing mutations.
+        """
+        labels = self._selected_labels()
+        if not labels:
+            return
+        from primut.gui.dialogs import CorrectionDialog
+
+        CorrectionDialog(self, self._app, labels[0], self._refresh_variants)

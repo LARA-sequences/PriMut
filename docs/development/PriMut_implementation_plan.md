@@ -38,6 +38,7 @@ src/primut/
 │   ├── slice_design.py      # SLiCEPrimerDesigner: fragment assembly primers  [primer3-py + pydantic]
 │   ├── plasmid_annotate.py  # PlasmidAnnotator: restriction-site + feature detection  [biopython]
 │   ├── build_order.py       # BuildOrderPlanner: greedy build-order optimisation  [pure Python]
+│   ├── correction.py        # Correction workflow: missing-mutation detection + re-iteration pathway  [pure Python]
 │   ├── alignment.py         # Pairwise alignment + mutation extraction from FASTA  [biopython]
 │   ├── variant_sequence.py  # Build variant protein sequences (WT translate + apply mutations) for the alignment  [pure Python]
 │   ├── vector_map.py        # Plasmid/vector parsing (Biopython) + circular flanking DNA + insertion template  [biopython]
@@ -551,6 +552,23 @@ class BuildOrderPlanner:
 ### 3.2 Tests
 
 - `tests/test_build_order.py` — comprehensive build-order tests including the 20-variant example
+
+### 3.2a `src/primut/core/correction.py`
+
+**Correction workflow for partially-failed mutagenesis** (spec §5.4):
+
+- `missing_mutations(intended, obtained) -> list[str]` — the intended mutations absent from the obtained set (compared by `"A123B"` string form), sorted by protein position. Both arguments accept a list or a comma-joined string (as stored in the databank).
+- `CorrectionPlan` — a dataclass holding the intended/obtained/missing mutation sets, the obtained product's DNA (`template_dna`), the primer sets for the missing mutations, and the correction `Protocol`.
+- `plan_correction(intended_label, intended_mutations, obtained_mutations, wt_dna, *, variant_prefix=None, max_mutations_per_step=1, mode="standard", flank_size_bases=30) -> CorrectionPlan`:
+  1. Compute `missing = intended − obtained`; if empty, return `needs_correction=False`.
+  2. Build the **obtained product's DNA** = `apply_mutations(wt_dna, obtained)` (the WT template with the obtained mutations applied) — the sequence physically present.
+  3. Design primers for the **missing** mutations **relative to the obtained product** via `PrimerGenerator` (so the primers anneal to the obtained sequence, not the WT).
+  4. Build the correction `Protocol` via `BuildOrderPlanner` with the obtained variant as the existing template and the intended set as the target, yielding a minimal `obtained → intended` pathway.
+- The DNA is the single source of truth; amino-acid coordinates only identify the missing mutations.
+
+### 3.2b Tests
+
+- `tests/test_correction.py` — missing-mutation set difference, the no-correction case, primer design for the missing mutations, the pathway starting from the obtained product, and the multi-missing case.
 
 ---
 
@@ -1126,7 +1144,7 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 2. **Project detail.** A high-performance **sequence alignment** of the project's variants (`AlignmentView` in a 2-D `QScrollArea`), one row per variant, one column per residue. Rows are built from the shared WT DNA: `core.variant_sequence.wt_protein(dna)` translated once, then each variant's sequence = WT with its mutations applied (`apply_mutations_to_protein`). Cells are coloured by the configured **alignment colour scheme** (`alignment_colors.py`), each cell labelled with its one-letter code.
    - **Column selection:** click a column (Ctrl/⌘ to add, Shift for a range) — the rest of the alignment is de-emphasised (a semi-transparent neutral wash keeps the letters visible but removes most hue); **Clear selection** restores the full colour; **← All projects** returns to the project list.
    - **Performance:** the coloured grid is rendered once into a `QPixmap` cache and blitted in `paintEvent`; a selection only repaints the cheap fade/highlight overlay.
-   - **Variant management** for the project: search by label / mutation count, Select/Deselect All, Delete Selection (with undo), Print Labels, Add Variants, Edit Variants; modified/repair highlighting (border + badge, not colour alone — spec §5A.3).
+   - **Variant management** for the project: search by label / mutation count, Select/Deselect All, Delete Selection (with undo), Print Labels, Add Variants, Edit Variants, **Correct mutations** (opens the correction workflow, spec §5.4); modified/repair highlighting (border + badge, not colour alone — spec §5A.3).
 - `apply_alignment_scheme(scheme)` re-colours the visible alignment (called by `app.apply_alignment_scheme` when the Settings tab changes).
 
 ### 6.7 `src/primut/gui/pages/wt_protein_page.py`
@@ -1209,6 +1227,7 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 | `SequenceManagementDialog` | Load/delete saved sequences |
 | `AddVariantsDialog` | Add new variants to databank |
 | `VariantEditorDialog` | Edit variant mutations |
+| `CorrectionDialog` | Correction workflow: record obtained (sequenced) mutations, show the missing ones, generate + save a re-iteration pathway (spec §5.4) |
 | `PrimerEditorDialog` | Per-primer sequence editor with ± 5′/3′ base buttons |
 | `LabelSelectionDialog` | Herma 10900 label position picker |
 | `ValidationWarningDialog` | Show validation warnings |

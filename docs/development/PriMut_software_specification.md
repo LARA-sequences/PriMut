@@ -17,6 +17,7 @@ PriMut addresses a practical gap in the protein-engineering workflow: while seve
 |---|---|
 | **SDM primer design** — turn a WT DNA sequence + mutation list into forward/reverse primers with balanced Tm (~68 °C), optimal overlap, GC checks; supports 1 or 2 primer pairs per reaction; user-defined codon specification | [`PrimerGenerator`] |
 | **Stepwise protocol planning (build-order optimisation)** — greedy search identifies shared intermediate constructs across target variants, reuses databank variants as starting templates, minimises total mutagenesis reactions | [`MutagenesisProtocol`]|
+| **Correction workflow (partially-failed mutagenesis)** — when sequencing of a constructed variant detects a **missing mutation**, re-iterate on the obtained product: record the mutations that sequencing actually confirmed and generate a new pathway that starts from the obtained product and introduces only the **missing** mutations. The pathway is saved as a recallable workflow so the iteration can be repeated. | [`plan_correction`], [`CorrectionDialog`] |
 | **Gene assembly primer design** — design primers for PCR assembly | [https://academic.oup.com/nar/article-abstract/42/W1/W395/2435296 and https://spj.science.org/doi/abs/10.1016/j.csbj.2023.09.013] |
 | **SLiCE / Gibson assembly primers** — design primers + overlaps for fragment assembly (circular or linear) | [`SLiCEPrimerDesigner`] |
 | **Plasmid annotation** — auto-detect promoter/terminator/restriction/ori/marker features by regex | [`PlasmidAnnotator`] |
@@ -255,6 +256,15 @@ The **Variant Databank** page is organised around **projects** (the `variant.pro
 
 ### 5.3 Undo
 Since SQLModel/SQLite transactions are not suitable for a multi-step undo history, PriMut keeps an **in-memory undo stack** of row snapshots (list of `(table, id, old_row_dict)` tuples). Each mutating operation pushes the affected rows onto the stack; "Undo Last Change" reverts them via the ORM. The stack is not persisted across sessions.
+
+### 5.4 Correction workflow (partially-failed mutagenesis)
+Site-directed mutagenesis does not always succeed for every target mutation: sequencing of a constructed variant can reveal that one or more mutations are **missing**. PriMut supports re-iterating on such a product through a **correction workflow**:
+
+1. **Record the obtained mutations.** In the Variant Databank, select the failed variant and choose **Correct mutations**. A dialog shows the variant's *intended* mutations and a box (pre-filled with the intended set) for the mutations that **sequencing actually confirmed** (the *obtained* set). The *missing* mutations — `intended − obtained` — are computed live.
+2. **Generate the correction pathway.** The pathway starts from the **obtained product** (the WT template with the obtained mutations applied — the sequence that is physically present) and designs a new generation pathway that introduces **only the missing mutations**. The primers are designed against the obtained product (so they anneal to the sequence in the tube), and the build-order planner reuses the obtained variant as the starting template, yielding a minimal `obtained → intended` protocol.
+3. **Save & re-iterate.** The pathway is saved as a **recallable workflow** (named `<variant> correction <timestamp>`) carrying the obtained template, the missing mutations, and the protocol. If the corrected product is sequenced again and further mutations are still missing, the user recalls the workflow (or re-opens the correction dialog on the new variant) and iterates until the product carries the full intended set.
+
+The DNA sequence is the single source of truth throughout: the obtained product's DNA is built from the WT template plus the obtained mutations, and all primers are nucleotide sequences. Amino-acid coordinates are used only to identify which mutations are missing.
 
 ---
 
