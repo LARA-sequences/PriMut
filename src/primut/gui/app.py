@@ -49,7 +49,6 @@ class MutagenesisApp(QMainWindow):
         ("New Project", "InputPage"),
         ("Variant Databank", "DatabankPage"),
         ("Wildtype Protein", "WtProteinPage"),
-        ("Variant Proteins", "VariantProteinPage"),
         ("Protocol Results", "ProtocolPage"),
         ("Primer", "PrimerPage"),
         ("Mutagenesis Review", "MutationFailurePage"),

@@ -32,7 +32,6 @@ class TestImports:
             PrimerPage,
             ProtocolPage,
             SettingsPage,
-            VariantProteinPage,
             WtProteinPage,
         )
 
@@ -40,7 +39,6 @@ class TestImports:
             InputPage,
             DatabankPage,
             WtProteinPage,
-            VariantProteinPage,
             ProtocolPage,
             PrimerPage,
             PlasmidPage,

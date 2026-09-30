@@ -979,7 +979,7 @@ class MutagenesisApp(QMainWindow):
 ```
 
 **Navigation:**
-- Left sidebar (`QFrame`) with nav buttons: Home, New Project, Variant Databank, Wildtype Protein, Variant Proteins, Protocol Results, Primer, Mutation Extractor, Mutation Eraser, SLiCE Designer, Settings
+- Left sidebar (`QFrame`) with nav buttons: Home, New Project, Variant Databank, Wildtype Protein, Protocol Results, Primer, Mutation Extractor, Mutation Eraser, SLiCE Designer, Settings
 - Right container is a `QStackedWidget`; `show_frame(name)` switches the visible page and highlights the nav button.
 - Bottom `QStatusBar` shows progress messages.
 

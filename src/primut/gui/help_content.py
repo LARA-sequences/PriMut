@@ -27,7 +27,6 @@ them.</p>
 <li><a href="primut://InputPage">New Project</a> &mdash; paste/upload the sequence, pick mutations</li>
 <li><a href="primut://DatabankPage">Variant Databank</a> &mdash; browse and manage saved variants</li>
 <li><a href="primut://WtProteinPage">Wildtype Protein</a> &mdash; view the wild-type protein</li>
-<li><a href="primut://VariantProteinPage">Variant Proteins</a> &mdash; view the designed variants</li>
 <li><a href="primut://ProtocolPage">Protocol Results</a> &mdash; the final build protocol</li>
 <li><a href="primut://PrimerPage">Primer</a> &mdash; the designed primer pairs</li>
 <li><a href="primut://MutationFailurePage">Mutagenesis Review</a> &mdash; correct a failed workflow from sequencing</li>
@@ -99,17 +98,9 @@ what is already available.</p>
 <p>Shows the wild-type protein translated from the DNA template in
 <a href="primut://InputPage">New Project</a>. This is the reference sequence your
 mutations are defined against (positions are 1-based, protein coordinates).</p>
-<p>Compare it with the <a href="primut://VariantProteinPage">Variant Proteins</a>
-page to see the effect of your mutations.</p>
-""",
-    "VariantProteinPage": """
-<h1>Variant Proteins</h1>
-<p>Displays the designed variant proteins, with the mutations applied relative to
-the <a href="primut://WtProteinPage">Wildtype Protein</a>. Each variant is listed
-with its mutations and the resulting sequence.</p>
-<p>Once you are happy, run the workflow from
-<a href="primut://InputPage">New Project</a> to generate primers and the
-protocol.</p>
+<p>Compare it with the variants in the
+<a href="primut://DatabankPage">Variant Databank</a> (Protein view) to see the
+effect of your mutations.</p>
 """,
     "ProtocolPage": """
 <h1>Protocol Results</h1>
@@ -173,7 +164,6 @@ PAGE_HELP_TITLE: dict[str, str] = {
     "InputPage": "New Project",
     "DatabankPage": "Variant Databank",
     "WtProteinPage": "Wildtype Protein",
-    "VariantProteinPage": "Variant Proteins",
     "ProtocolPage": "Protocol Results",
     "PrimerPage": "Primer",
     "MutationFailurePage": "Mutagenesis Review",
