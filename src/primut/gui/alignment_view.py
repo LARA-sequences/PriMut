@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -50,6 +50,9 @@ class AlignmentView(QWidget):
     # Red frame drawn around a mutation column (a position where the variants
     # differ from the common WT backbone). Distinct from the blue selection ring.
     _MUTATION_FRAME = "#ef4444"
+
+    #: Emitted with a row's label when the user double-clicks that row's sequence.
+    row_double_clicked = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """
@@ -525,6 +528,16 @@ class AlignmentView(QWidget):
             # remain highlighted.
             self._selected.add(col)
         self.update()
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event: Any) -> None:
+        """Emit the double-clicked row's label (e.g. to open a sequence full-screen)."""
+        if event.button() != Qt.MouseButton.LeftButton or not self._rows:
+            return super().mouseDoubleClickEvent(event)
+        row = self._row_at(event.position().y())
+        if row < 0 or row >= len(self._rows):
+            return
+        self.row_double_clicked.emit(self._rows[row][0])
         event.accept()
 
     def mouseMoveEvent(self, event: Any) -> None:

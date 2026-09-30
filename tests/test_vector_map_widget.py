@@ -132,3 +132,88 @@ def test_no_plasmid_is_non_interactive(qapp) -> None:
     w.mousePressEvent(event)
     assert received == []
     assert w.insertion_position() is None
+
+
+def test_show_bases_toggle(qapp) -> None:
+    """set_show_bases toggles the flag and triggers a repaint."""
+    w = VectorMapWidget()
+    w.set_plasmid(_plasmid())
+    assert w.show_bases() is False
+    w.set_show_bases(True)
+    assert w.show_bases() is True
+    w.set_show_bases(False)
+    assert w.show_bases() is False
+
+
+def test_bases_render_when_zoomed(qapp) -> None:
+    """With bases enabled, a zoomed-in render shows base/number text pixels."""
+    w = VectorMapWidget()
+    w.set_plasmid(_plasmid())
+    w.set_show_bases(True)
+    w.resize(400, 400)
+    # Zoom in so per-base arc is wide enough to draw the letters.
+    w._zoom = 4.0
+    qapp.processEvents()
+    img = w.grab().toImage()
+    # The base letters / numbers are drawn in muted grey tones; count non-background
+    # pixels to confirm text was painted (a plain backbone would have far fewer).
+    non_bg = 0
+    for x in range(0, img.width(), 2):
+        for y in range(0, img.height(), 2):
+            c = img.pixelColor(x, y)
+            # Background is the window colour; text is a distinct grey.
+            if not (c.red() > 230 and c.green() > 230 and c.blue() > 230) and not (
+                c.red() < 30 and c.green() < 30 and c.blue() < 30
+            ):
+                non_bg += 1
+    assert non_bg > 50, f"expected base/number text pixels, found {non_bg}"
+
+
+def test_inserted_gene_arc_set_and_clear(qapp) -> None:
+    """set_inserted_gene stores the arc bounds; clear_inserted_gene removes them."""
+    w = VectorMapWidget()
+    w.set_plasmid(_plasmid())
+    assert w.inserted_gene() is None
+    w.set_inserted_gene(20, 55, "#4CAF50", "myGene")
+    assert w.inserted_gene() == (20, 55, "#4CAF50", "myGene")
+    w.clear_inserted_gene()
+    assert w.inserted_gene() is None
+    # set_plasmid also clears the arc.
+    w.set_inserted_gene(0, 10, "#4CAF50", "g")
+    w.set_plasmid(_plasmid())
+    assert w.inserted_gene() is None
+
+
+def test_inserted_gene_arc_is_drawn(qapp) -> None:
+    """The inserted-gene arc is painted in its colour (result mode)."""
+    w = VectorMapWidget()
+    w.set_plasmid(_plasmid())
+    w.set_inserted_gene(20, 55, "#4CAF50", "myGene")
+    w.resize(400, 400)
+    qapp.processEvents()
+    img = w.grab().toImage()
+    green = 0
+    for x in range(0, img.width(), 2):
+        for y in range(0, img.height(), 2):
+            c = img.pixelColor(x, y)
+            if abs(c.red() - 0x4C) < 50 and abs(c.green() - 0xAF) < 50 and abs(c.blue() - 0x50) < 50:
+                green += 1
+    assert green > 50, f"expected green arc pixels, found {green}"
+
+
+def test_selected_base_marker_drawn(qapp) -> None:
+    """The insertion marker (accent colour) is painted when a position is set."""
+    w = VectorMapWidget()
+    w.set_plasmid(_plasmid())
+    w.set_show_bases(True)
+    w.set_insertion_position(10)
+    w.resize(400, 400)
+    qapp.processEvents()
+    img = w.grab().toImage()
+    accent = 0
+    for x in range(0, img.width(), 2):
+        for y in range(0, img.height(), 2):
+            c = img.pixelColor(x, y)
+            if abs(c.red() - 0x3B) < 40 and abs(c.green() - 0x82) < 40 and abs(c.blue() - 0xF6) < 40:
+                accent += 1
+    assert accent > 20, f"expected accent marker pixels, found {accent}"

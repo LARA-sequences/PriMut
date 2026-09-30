@@ -149,6 +149,28 @@ class SelectionPage(ScrollableFrame):
         diagram_row.setMinimumWidth(0)
         layout.addWidget(diagram_row)
 
+        # A plain (no-SVG) task card for the Vector / Plasmid page.
+        vector_card = QFrame()
+        vector_card.setMinimumWidth(0)
+        vcard_layout = QVBoxLayout(vector_card)
+        vcard_layout.setContentsMargins(round(12 * s), round(10 * s), round(12 * s), round(10 * s))
+        vcard_layout.setSpacing(round(4 * s))
+        vcard_title = QLabel("Vector / Plasmid — Gene insertion")
+        vcard_title.setStyleSheet(f"color: {palette.fg}; font-size: {round(14 * s)}px; font-weight: bold;")
+        vcard_desc = QLabel(
+            "Open the full-screen plasmid map: pick the insertion point, insert the WT gene, and view the "
+            "vector with the gene marked."
+        )
+        vcard_desc.setWordWrap(True)
+        vcard_desc.setStyleSheet(f"color: {palette.fg_secondary}; font-size: {round(11 * s)}px;")
+        vcard_btn = QPushButton("Open Vector / Plasmid")
+        vcard_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        vcard_btn.clicked.connect(lambda: self._go("VectorPage"))
+        vcard_layout.addWidget(vcard_title)
+        vcard_layout.addWidget(vcard_desc)
+        vcard_layout.addWidget(vcard_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(vector_card)
+
         # Recent saved workflows: recall a previous run straight from the home
         # page. The list is refreshed each time this page is shown.
         recent_heading = QLabel("Recent workflows")

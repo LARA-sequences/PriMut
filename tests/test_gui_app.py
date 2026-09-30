@@ -1750,3 +1750,158 @@ def test_alignment_click_accumulates_selection(app_instance, qapp) -> None:
     # Clicking a selected column again deselects it (toggle).
     click(1)
     assert view.selected_positions() == {2}
+
+
+# ---------------------------------------------------------------------------
+# Vector / Plasmid page (full-screen plasmid map + gene insertion)
+# ---------------------------------------------------------------------------
+
+
+def test_vector_page_registered(app_instance) -> None:
+    """The VectorPage is in the navigation and instantiated."""
+    from primut.gui.pages.vector_page import VectorPage
+
+    assert any(name == "VectorPage" for _label, name in app_instance.NAVIGATION)
+    page = app_instance._page("VectorPage")
+    assert isinstance(page, VectorPage)
+
+
+def test_vector_page_insertion_stores_construct(app_instance, qapp) -> None:
+    """Selecting a position and inserting the gene stores a vector construct."""
+    from primut.io import wt_io
+    from primut.io.db import ROLE_VECTOR
+
+    page = app_instance._page("VectorPage")
+    assert page is not None
+    # Load a gene on the Input page, then refresh the VectorPage's gene.
+    gene = "ATGAAAGCTTTTAG"
+    app_instance._page("InputPage")._last_dna = gene
+    page._refresh_gene()
+    qapp.processEvents()
+    assert page._gene == gene
+
+    # Enter selection mode with a vector.
+    page._enter_selection_mode(_test_plasmid())
+    qapp.processEvents()
+    assert page._map.show_bases() is True
+    assert page._map.inserted_gene() is None
+
+    # Select a position and insert the gene.
+    page._map.set_insertion_position(50)
+    page._on_position_selected(50)
+    page._insert_gene()
+    qapp.processEvents()
+
+    assert page._construct_name  # a construct name was assigned
+    seq = wt_io.get_wt_sequence(app_instance.engine, page._construct_name)
+    assert seq is not None
+    assert seq.role == ROLE_VECTOR
+    assert seq.description.startswith("Full-length vector")
+    # The construct = vector[:50] + gene + vector[50:].
+    expected = _test_plasmid().sequence[:50] + gene + _test_plasmid().sequence[50:]
+    assert seq.dna == expected
+    # It is listed as a vector construct.
+    assert page._construct_name in [c.name for c in wt_io.list_vector_constructs(app_instance.engine)]
+    # Result mode is shown with the gene arc + DNA + protein.
+    assert page._map.inserted_gene() is not None
+    assert page._result_frame.isVisibleTo(page) or page._result_frame.isVisible()
+    assert len(page._dna_display.get_content()) >= len(expected)
+
+
+def test_vector_page_reopen_construct(app_instance, qapp) -> None:
+    """open_construct re-renders a stored vector construct full-screen."""
+    page = app_instance._page("VectorPage")
+    assert page is not None
+    gene = "ATGAAAGCTTTTAG"
+    app_instance._page("InputPage")._last_dna = gene
+    page._refresh_gene()
+    page._enter_selection_mode(_test_plasmid())
+    page._map.set_insertion_position(50)
+    page._insert_gene()
+    qapp.processEvents()
+    name = page._construct_name
+    # Re-open it (as if double-clicked in the databank).
+    assert page.open_construct(name) is True
+    qapp.processEvents()
+    arc = page._map.inserted_gene()
+    assert arc is not None
+    assert arc[0] == 50  # gene starts at the insertion position
+    assert page._construct_name == name
+    assert len(page._protein_display.get_content()) > 0
+
+
+def test_vector_page_open_missing_returns_false(app_instance) -> None:
+    """open_construct returns False for an unknown construct."""
+    page = app_instance._page("VectorPage")
+    assert page is not None
+    assert page.open_construct("does-not-exist") is False
+
+
+def test_databank_double_click_opens_vector(app_instance, qapp) -> None:
+    """Double-clicking a vector-construct row opens the full-screen VectorPage."""
+    from primut.gui.pages.databank_page import DatabankPage
+    from primut.gui.pages.vector_page import VectorPage
+    from primut.io import wt_io
+
+    db = app_instance._page("DatabankPage")
+    assert isinstance(db, DatabankPage)
+    # Store a vector construct directly.
+    wt_io.add_vector_construct(
+        app_instance.engine,
+        "pDB_g1_pos11",
+        "ATGGGGAATAG",
+        description="Full-length vector pDB including the WT gene g1",
+        vector_meta='{"insertion_position": 10, "gene_length": 9, "gene_name": "g1", "is_circular": true}',
+    )
+    # Double-clicking the construct's label opens the VectorPage.
+    db._on_row_double_clicked("pDB_g1_pos11")
+    qapp.processEvents()
+    vec = app_instance._page("VectorPage")
+    assert isinstance(vec, VectorPage)
+    assert vec._construct_name == "pDB_g1_pos11"
+    assert vec._map.inserted_gene() is not None
+    # The app navigated to the VectorPage.
+    assert app_instance._stack.currentWidget() is vec
+
+
+def test_databank_double_click_ignores_plain_variant(app_instance, qapp) -> None:
+    """Double-clicking a non-vector label does not switch pages."""
+    from primut.gui.pages.databank_page import DatabankPage
+
+    db = app_instance._page("DatabankPage")
+    assert isinstance(db, DatabankPage)
+    current_before = app_instance._stack.currentWidget()
+    db._on_row_double_clicked("not-a-vector")
+    qapp.processEvents()
+    assert app_instance._stack.currentWidget() is current_before
+
+
+def test_alignment_view_double_click_signal(app_instance, qapp) -> None:
+    """AlignmentView emits row_double_clicked with the row's label on double-click."""
+    from PySide6.QtCore import QEvent, QPoint, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    from primut.gui.alignment_colors import parse_alignment_scheme
+    from primut.gui.alignment_view import AlignmentView
+
+    view = AlignmentView()
+    view.set_alignment(
+        [("rowA", "ACGT"), ("rowB", "ACGT")],
+        parse_alignment_scheme(str(app_instance.config_manager.get_config().alignment_color_scheme)),
+        app_instance.active_palette,
+    )
+    view.resize(200, 100)
+    qapp.processEvents()
+    received: list[str] = []
+    view.row_double_clicked.connect(received.append)
+    # Double-click on the first row (just below the header band).
+    y = view._header_height + view._row_height / 2
+    ev = QMouseEvent(
+        QEvent.Type.MouseButtonDblClick,
+        QPoint(100, y),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.mouseDoubleClickEvent(ev)
+    assert received == ["rowA"]

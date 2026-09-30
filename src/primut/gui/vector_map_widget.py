@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 if TYPE_CHECKING:
@@ -66,6 +66,9 @@ class VectorMapWidget(QWidget):
         self._plasmid: Plasmid | None = None
         self._zoom: float = 1.0
         self._insertion: int | None = None
+        self._show_bases: bool = False  # draw the nucleotide letters + every-10th numbers
+        # Result mode: the inserted gene, as (start, end, colour, label) 0-based bounds.
+        self._inserted_gene: tuple[int, int, str, str] | None = None
         self._set_cursor(False)
         self.setMinimumSize(220, 220)
 
@@ -82,6 +85,7 @@ class VectorMapWidget(QWidget):
         self._plasmid = plasmid
         self._insertion = None
         self._zoom = 1.0
+        self._inserted_gene = None
         self._set_cursor(plasmid is not None and plasmid.length > 0)
         self.update()
 
@@ -105,6 +109,42 @@ class VectorMapWidget(QWidget):
     def zoom_factor(self) -> float:
         """Return the current zoom factor."""
         return self._zoom
+
+    def show_bases(self) -> bool:
+        """Return whether the nucleotide letters + every-10th numbers are drawn."""
+        return self._show_bases
+
+    def set_show_bases(self, enabled: bool) -> None:
+        """
+        Enable/disable drawing the nucleotide letters and every-10th base numbers.
+
+        :param enabled: whether to draw the bases around the circle.
+        """
+        if self._show_bases != enabled:
+            self._show_bases = enabled
+            self.update()
+
+    def set_inserted_gene(self, start: int, end: int, color: str, label: str) -> None:
+        """
+        Mark the inserted gene (result mode) as a coloured arc with a label.
+
+        :param start: the 0-based start of the inserted gene on the construct.
+        :param end: the 0-based (exclusive) end of the inserted gene.
+        :param color: the arc colour (a hex string).
+        :param label: the gene label drawn next to the arc.
+        """
+        self._inserted_gene = (start, end, color, label)
+        self.update()
+
+    def clear_inserted_gene(self) -> None:
+        """Clear the inserted-gene arc (exit result mode)."""
+        if self._inserted_gene is not None:
+            self._inserted_gene = None
+            self.update()
+
+    def inserted_gene(self) -> tuple[int, int, str, str] | None:
+        """Return the inserted-gene arc bounds (start, end, color, label) or ``None``."""
+        return self._inserted_gene
 
     def _set_cursor(self, enabled: bool) -> None:
         """Pointing-hand cursor when a map is loaded and clickable."""
@@ -221,6 +261,10 @@ class VectorMapWidget(QWidget):
         radius = base_radius * self._zoom
         self._paint_backbone(painter, cx, cy, radius)
         self._paint_features(painter, cx, cy, radius)
+        if self._inserted_gene is not None:
+            self._paint_inserted_gene(painter, cx, cy, radius)
+        if self._show_bases:
+            self._paint_bases(painter, cx, cy, radius)
         self._paint_origin_tick(painter, cx, cy, radius)
         if self._insertion is not None:
             self._paint_insertion_marker(painter, cx, cy, radius)
@@ -288,6 +332,89 @@ class VectorMapWidget(QWidget):
                     feature.name,
                 )
 
+    def _paint_bases(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
+        """
+        Draw the nucleotide letters and every-10th base numbers around the circle.
+
+        Individual bases are only drawn when there is room (zoomed in enough that
+        the per-base arc is wide enough); the every-10th numbers are drawn when
+        their arc is wide enough. This keeps large, zoomed-out plasmids legible.
+        """
+        if self._plasmid is None or self._plasmid.length == 0:
+            return
+        from primut.gui.theme import scale_factor
+
+        s = scale_factor()
+        length = self._plasmid.length
+        # Angle (degrees) spanned by one base at the current zoom.
+        per_base_deg = 360.0 / length
+        per_base_px = 2.0 * 3.141592653589793 * radius * (per_base_deg / 360.0)
+        base_font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        base_font.setPixelSize(max(6, round(7 * s)))
+        painter.setFont(base_font)
+
+        # Individual nucleotide letters (only when spaced out enough to read).
+        if per_base_px >= 5.0:
+            for pos in range(length):
+                base = self._plasmid.sequence[pos]
+                point = self._position_to_point(pos, cx, cy, radius * 0.94)
+                painter.setPen(QColor("#78909C"))
+                painter.drawText(int(point.x() - 4), int(point.y() - 4), 8, 8, Qt.AlignmentFlag.AlignCenter, base)
+
+        # Every-10th base number (1-based), just outside the backbone.
+        per10_px = per_base_px * 10
+        if per10_px >= 8.0:
+            num_font = QFont()
+            num_font.setPixelSize(max(6, round(7 * s)))
+            num_font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(num_font)
+            step = max(1, 10)
+            for pos in range(0, length, step):
+                number = pos + 1  # 1-based
+                point = self._position_to_point(pos, cx, cy, radius * 1.14)
+                painter.setPen(QColor("#B0BEC5"))
+                painter.drawText(
+                    int(point.x() - 12), int(point.y() - 5), 24, 10, Qt.AlignmentFlag.AlignCenter, str(number)
+                )
+
+    def _paint_inserted_gene(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
+        """Draw the inserted gene as a coloured arc with a label (result mode)."""
+        if self._plasmid is None or self._inserted_gene is None:
+            return
+        start, end, color, label = self._inserted_gene
+        length = self._plasmid.length
+        if length == 0 or end <= start:
+            return
+        gene_radius = radius * 0.70
+        start_angle = -_position_to_angle_deg(start, length)
+        end_angle = -_position_to_angle_deg(end, length)
+        span = end_angle - start_angle
+        if span < 0:
+            span += 360
+        pen = QPen(QColor(color), max(6.0, radius * 0.07))
+        painter.setPen(pen)
+        painter.drawArc(
+            int(cx - gene_radius),
+            int(cy - gene_radius),
+            int(2 * gene_radius),
+            int(2 * gene_radius),
+            int(start_angle * 16),
+            int(-span * 16),
+        )
+        # Label at the arc midpoint.
+        mid_angle = _position_to_angle_deg((start + end) / 2, length)
+        label_point = _angle_to_point(cx, cy, gene_radius * 1.22, mid_angle)
+        from primut.gui.theme import scale_factor
+
+        font = QFont()
+        font.setPointSize(max(8, round(9 * scale_factor())))
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor(color))
+        painter.drawText(
+            int(label_point.x() - 50), int(label_point.y() - 8), 100, 16, Qt.AlignmentFlag.AlignCenter, label
+        )
+
     def _paint_origin_tick(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
         """Draw a tick at position 0 (the top) so the origin is visible."""
         pen = QPen(QColor("#ECEFF1"), 1.5)
@@ -296,34 +423,36 @@ class VectorMapWidget(QWidget):
         painter.drawLine(QPointF(cx, cy - radius - 6), top)
 
     def _paint_insertion_marker(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
-        """Draw a marker (line + dot) at the insertion position."""
+        """Draw a marker (line + dot) at the insertion position with the selected base."""
         if self._plasmid is None or self._insertion is None:
             return
         accent = QColor("#3B82F6")
+        base = self._plasmid.residue(self._insertion)
         point = self._position_to_point(self._insertion, cx, cy, radius)
         pen = QPen(accent, 2.5)
         painter.setPen(pen)
         painter.drawLine(QPointF(cx, cy), point)
         painter.setBrush(accent)
         painter.drawEllipse(point, 4, 4)
-        # A small label with the position.
+        # A prominent label showing the selected base and its (1-based) position.
         label_point = _angle_to_point(
-            cx, cy, radius * 1.22, _position_to_angle_deg(self._insertion, self._plasmid.length)
+            cx, cy, radius * 1.24, _position_to_angle_deg(self._insertion, self._plasmid.length)
         )
-        painter.setPen(accent)
         from primut.gui.theme import scale_factor
 
         font = QFont()
-        font.setPointSize(max(8, round(9 * scale_factor())))
+        font.setPointSize(max(9, round(10 * scale_factor())))
         font.setBold(True)
         painter.setFont(font)
+        painter.setPen(accent)
+        text = f"{base}  ({self._insertion + 1})"
         painter.drawText(
-            int(label_point.x() - 30),
-            int(label_point.y() - 8),
-            60,
-            16,
+            int(label_point.x() - 40),
+            int(label_point.y() - 10),
+            80,
+            18,
             Qt.AlignmentFlag.AlignCenter,
-            f"pos {self._insertion}",
+            text,
         )
 
     def _paint_title(self, painter: QPainter, cx: float, cy: float) -> None:

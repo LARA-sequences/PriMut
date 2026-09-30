@@ -23,6 +23,17 @@ from sqlmodel import Field, Session, SQLModel, create_engine
 #: Environment variable that overrides the default database path.
 DB_PATH_ENV_VAR = "PRIMUT_DB_PATH"
 
+#: Role values for a saved DNA sequence (``WildtypeSequence.role``).
+#: A sequence is not always a "wild-type protein template" — it can be a vector
+#: (plasmid, possibly with a gene inserted), a coding-dna-sequence, or a primer.
+ROLE_WILDTYPE = "wildtype"
+ROLE_VECTOR = "vector"
+ROLE_CDS = "coding_dna_sequence"
+ROLE_PRIMER = "primer"
+
+#: All valid role values (for validation / UI dropdowns).
+SEQUENCE_ROLES: tuple[str, ...] = (ROLE_WILDTYPE, ROLE_VECTOR, ROLE_CDS, ROLE_PRIMER)
+
 
 def _default_db_path() -> Path:
     """
@@ -61,13 +72,20 @@ class Variant(_RecordBase, table=True):
 
 
 class WildtypeSequence(_RecordBase, table=True):
-    """A saved wild-type sequence (DNA and/or protein)."""
+    """A saved DNA sequence (wild-type, vector/plasmid, CDS, or primer)."""
 
     name: str = Field(index=True, unique=True)
     dna: str | None = Field(default=None)
     protein: str | None = Field(default=None)
     pdb_code: str | None = Field(default=None, index=True)
     uniprot_accession: str | None = Field(default=None, index=True)
+    #: The role of this sequence (wildtype / vector / coding_dna_sequence / primer).
+    role: str = Field(default=ROLE_WILDTYPE, index=True)
+    #: A human-readable description (e.g. "Full-length vector P containing the WT gene X").
+    description: str = Field(default="")
+    #: Compact JSON metadata for a vector construct (insertion position, gene, …)
+    #: so the plasmid can be re-rendered full-screen. Empty for non-vector rows.
+    vector_meta: str = Field(default="")
 
 
 class Workflow(_RecordBase, table=True):
@@ -98,6 +116,9 @@ _MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "WildtypeSequence": (
         ("pdb_code", "VARCHAR"),
         ("uniprot_accession", "VARCHAR"),
+        ("role", "VARCHAR"),
+        ("description", "VARCHAR"),
+        ("vector_meta", "VARCHAR"),
     ),
     "Variant": (("project", "VARCHAR"),),
 }

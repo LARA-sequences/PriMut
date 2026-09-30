@@ -44,3 +44,35 @@ class TestWtIo:
 
     def test_undo_empty(self, engine: Engine) -> None:
         assert wt_io.apply_undo(engine) is None
+
+    def test_add_vector_construct(self, engine: Engine) -> None:
+        wt_io.add_vector_construct(
+            engine,
+            "pTEST_gene1_pos21",
+            "ATGGGGCCCTAATAA",
+            description="Full-length vector pTEST including the WT gene gene1",
+            vector_meta='{"insertion_position": 20, "gene_length": 9}',
+        )
+        seq = wt_io.get_wt_sequence(engine, "pTEST_gene1_pos21")
+        assert seq is not None
+        assert seq.role == "vector"
+        assert seq.description.startswith("Full-length vector")
+        assert "insertion_position" in seq.vector_meta
+
+    def test_list_vector_constructs(self, engine: Engine) -> None:
+        # A plain WT sequence (not a vector) must not appear in the list.
+        wt_io.add_wt_sequence(engine, "wt1", "ATGAAATAG")
+        wt_io.add_vector_construct(engine, "pA_g1", "ATGGGGAATAG", description="v1")
+        wt_io.add_vector_construct(engine, "pB_g2", "ATGGGGAATAG", description="v2")
+        constructs = wt_io.list_vector_constructs(engine)
+        names = [c.name for c in constructs]
+        assert names == ["pA_g1", "pB_g2"]
+        assert all(c.role == "vector" for c in constructs)
+
+    def test_default_role_is_wildtype(self, engine: Engine) -> None:
+        wt_io.add_wt_sequence(engine, "wt1", "ATGAAATAG")
+        seq = wt_io.get_wt_sequence(engine, "wt1")
+        assert seq is not None
+        assert seq.role == "wildtype"
+        assert seq.description == ""
+        assert seq.vector_meta == ""

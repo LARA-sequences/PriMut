@@ -19,6 +19,7 @@ from primut.gui.pages.selection_page import SelectionPage
 from primut.gui.pages.settings_page import SettingsPage
 from primut.gui.pages.slice_page import SlicePage
 from primut.gui.pages.variant_protein_page import VariantProteinPage
+from primut.gui.pages.vector_page import VectorPage
 from primut.gui.pages.wt_protein_page import WtProteinPage
 
 __all__ = [
@@ -32,5 +33,6 @@ __all__ = [
     "SettingsPage",
     "SlicePage",
     "VariantProteinPage",
+    "VectorPage",
     "WtProteinPage",
 ]

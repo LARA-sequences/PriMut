@@ -47,6 +47,22 @@ class TestModels:
             assert wt.name == "wt1"
             assert wt.protein == "MK*"
 
+    def test_wt_role_and_description_fields(self, engine: Engine) -> None:
+        """The DNA sequence table carries role, description, and vector_meta."""
+        with get_session(engine) as session:
+            wt = WildtypeSequence(
+                name="pTEST_gene1",
+                dna="ATGGGGAATAG",
+                role="vector",
+                description="Full-length vector pTEST including the WT gene gene1",
+                vector_meta='{"insertion_position": 20}',
+            )
+            session.add(wt)
+            session.flush()
+            assert wt.role == "vector"
+            assert wt.description.startswith("Full-length vector")
+            assert wt.vector_meta == '{"insertion_position": 20}'
+
 
 class TestGetSession:
     def test_commits_on_success(self, engine: Engine) -> None:
