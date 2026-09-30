@@ -17,7 +17,7 @@ code testable are:
    `protocol.py` renders it to HTML/PDF/JSON. These depend only on `core` and
    standard libraries (+ `reportlab` for PDF).
 3. **`io/` handles persistence.** FASTA, primer sets, the variant databank, and the
-   wild-type sequence are read/written here. It is the only layer that touches
+   variant base sequence are read/written here. It is the only layer that touches
    files and the SQLite database.
 4. **`gui/` and the CLI are thin front-ends.** They call into `core` + the model +
    exporters. Neither contains domain logic.
@@ -58,7 +58,7 @@ src/primut/
 │   ├── fasta.py              # read_fasta_first, FASTA write
 │   ├── primer_io.py          # primer sets -> JSON / CSV
 │   ├── databank_io.py        # variant databank load/save (SQLite via db)
-│   ├── wt_io.py              # wild-type sequence persistence
+│   ├── variant_base_io.py        # variant base sequence persistence
 │   └── db.py                 # SQLModel engine / session
 ├── gui/                      # PySide6 (Qt 6) desktop GUI
 │   ├── app.py                # MutagenesisApp (QMainWindow), navigation, workers
@@ -80,7 +80,7 @@ src/primut/
 ## Data flow (CLI: `protocol`)
 
 ```
- wt.fasta ──► io.fasta.read_fasta_first ──► WT sequence (str)
+ wt.fasta ──► io.fasta.read_fasta_first ──► Variant base sequence (str)
  variants.txt ──► core.mutation.parse_mutation ──► [Mutation] per variant
                                                         │
                     ┌───────────────────────────────────┘
@@ -112,7 +112,7 @@ tables.
 
 `BuildOrderPlanner` minimises the number of reactions by **reusing constructs**:
 
-1. Each existing construct (the wild type plus any variant in the databank) is
+1. Each existing construct (the variant base plus any variant in the databank) is
    keyed by its sorted set of mutations (`core.mutation.variant_key`).
 2. The planner greedily picks, for each target variant, the existing construct
    that shares the most of its mutations and adds the remainder in as few reactions
@@ -122,7 +122,7 @@ tables.
 4. Each round's output is the set of new constructs available to the next round.
 
 Two target variants that share **no** mutations are never merged — they each need
-their own reaction from the wild type (see the "no shared mutations" test).
+their own reaction from the variant base (see the "no shared mutations" test).
 
 ## Protocol modes
 

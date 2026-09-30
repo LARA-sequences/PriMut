@@ -26,7 +26,7 @@ def _sample_protocol(mode: str = "standard") -> Protocol:
         variant_prefix="3FCR-4M",
         existing_variants=[ExistingVariant("N123G", "3FCR-4M-001")],
         final_variants=[Variant("3FCR-4M-002", ["N123G", "L58A"])],
-        rounds=[ProtocolRound(2, [ProtocolStep("3FCR-4M-002", "wildtype", ["N123G", "L58A"])])],
+        rounds=[ProtocolRound(2, [ProtocolStep("3FCR-4M-002", "variant_base", ["N123G", "L58A"])])],
         all_variants=[Variant("3FCR-4M-002", ["N123G", "L58A"])],
         mode=mode,
     )
@@ -79,7 +79,9 @@ class TestHtml:
 
     def test_escapes_content(self) -> None:
         # The title is always rendered and must be HTML-escaped.
-        protocol = Protocol(title="<b>Test</b>", rounds=[ProtocolRound(1, [ProtocolStep("v1", "wt", ["A1B"])])])
+        protocol = Protocol(
+            title="<b>Test</b>", rounds=[ProtocolRound(1, [ProtocolStep("v1", "variant_base", ["A1B"])])]
+        )
         html = render_html(protocol)
         assert "<b>Test</b>" not in html
         assert "&lt;b&gt;Test&lt;/b&gt;" in html
@@ -105,7 +107,7 @@ class TestPdf:
 
     def test_multi_page(self) -> None:
         # Force many pages with many steps.
-        steps = [ProtocolStep(f"v{i}", "wt", [f"M{i}"]) for i in range(200)]
+        steps = [ProtocolStep(f"v{i}", "variant_base", [f"M{i}"]) for i in range(200)]
         protocol = Protocol(rounds=[ProtocolRound(1, steps)])
         pdf = render_pdf(protocol)
         assert pdf.startswith(b"%PDF-1.4")

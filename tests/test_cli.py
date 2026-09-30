@@ -21,8 +21,8 @@ def template(tmp_path: Path) -> str:
     flank = "AGCTAGCTAGCTAGCTAGCTAGCTAGCTAG"
     cds = "ATGAAGCTTCTACGAGTTGAG"
     seq = flank + cds + flank
-    path = tmp_path / "wt.fasta"
-    path.write_text(f">wt\n{seq}\n", encoding="utf-8")
+    path = tmp_path / "variant_base.fasta"
+    path.write_text(f">variant_base\n{seq}\n", encoding="utf-8")
     return str(path)
 
 

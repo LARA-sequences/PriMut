@@ -9,7 +9,7 @@ from primut.io import databank_io
 
 def test_add_variant_stores_project(engine: Engine) -> None:
     """add_variant persists the project name on the Variant row."""
-    variant = databank_io.add_variant(engine, "P1-01", "K2N", dna="ATG", wt_label="P1", project="Alpha")
+    variant = databank_io.add_variant(engine, "P1-01", "K2N", dna="ATG", variant_base_label="P1", project="Alpha")
     assert variant.project == "Alpha"
     fetched = databank_io.get_variant(engine, "P1-01")
     assert fetched is not None

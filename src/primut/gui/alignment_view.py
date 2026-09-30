@@ -48,7 +48,7 @@ class AlignmentView(QWidget):
     _ROUNDED_CELL_LIMIT = 200_000
 
     # Red frame drawn around a mutation column (a position where the variants
-    # differ from the common WT backbone). Distinct from the blue selection ring.
+    # differ from the common Variant base backbone). Distinct from the blue selection ring.
     _MUTATION_FRAME = "#ef4444"
 
     #: Emitted with a row's label when the user double-clicks that row's sequence.
@@ -384,7 +384,7 @@ class AlignmentView(QWidget):
                     text = alignment_text_color(residue, scheme, distinct=distinct, total=total)
                 rect = self._cell_rect(row, col)
                 fill = QColor(color)
-                # A mutation column (variants disagree with the WT backbone) is
+                # A mutation column (variants disagree with the Variant base backbone) is
                 # framed in red so the mutated positions are obvious at a glance.
                 is_mutation = distinct > 1
                 border = (

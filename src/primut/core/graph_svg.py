@@ -4,7 +4,7 @@ Pure-stdlib SVG generation for PriMut's design and assembly strategy diagrams.
 The selection page renders three small graphs that explain how PriMut works:
 
 * **Primer design** — a Kunkel-style overlap-extension (Q5 SDM): a double-
-  stranded WT template with base-pair rungs, and forward/reverse primers whose
+  stranded Variant base template with base-pair rungs, and forward/reverse primers whose
   5′ ends introduce the mutation and whose 3′ ends extend across the site.
 * **Build order** — a directed acyclic graph (DAG) showing how a shared
   intermediate variant is built once and reused to reach every target with the
@@ -275,7 +275,7 @@ def primer_design_svg(palette: PaletteProtocol) -> str:
     """
     Render the primer-design (overlap extension, Q5 SDM) strategy as SVG.
 
-    A double-stranded WT template is drawn with base-pair rungs. A forward and
+    A double-stranded Variant base template is drawn with base-pair rungs. A forward and
     a reverse primer anneal across the mutation site; each primer's 5′ end
     carries the mutation, and the polymerase extends from the 3′ end across the
     overlap, copying the mutated template. This is the standard Kunkel-style
@@ -292,7 +292,7 @@ def primer_design_svg(palette: PaletteProtocol) -> str:
 
     out = [_svg_open(width, height, bg)]
     out.append(_title(16, 26, "Primer design — overlap-extension (Q5 SDM)", fg, size=15.0))
-    subtitle = "WT template (duplex); the point mutation is introduced at the 5′ end of each primer"
+    subtitle = "Variant base template (duplex); the point mutation is introduced at the 5′ end of each primer"
     out.append(_text(16, 44, subtitle, size=10.0, fill=fg, anchor="start"))
 
     # Duplex template
@@ -326,7 +326,7 @@ def primer_design_svg(palette: PaletteProtocol) -> str:
     # Overlap annotation.
     overlap_note = "Primers overlap across the site; each 5′ end introduces the mutation."
     out.append(_text(cx, height - 34, overlap_note, size=9.5, fill=fg))
-    primer_legend = [("success", "WT template"), ("modified", "mutation"), ("accent", "primer")]
+    primer_legend = [("success", "Variant base template"), ("modified", "mutation"), ("accent", "primer")]
     out.append(_legend(primer_legend, 40, height - 18, fg, p))
     out.append(_svg_close())
     return "".join(out)
@@ -341,7 +341,7 @@ def build_order_svg(palette: PaletteProtocol) -> str:
     """
     Render the build-order (variant-reuse) strategy as SVG.
 
-    A directed acyclic graph (DAG): the WT start variant is extended into a
+    A directed acyclic graph (DAG): the Variant base start variant is extended into a
     shared intermediate (dashed border = built once, reused), which is then
     extended into several final targets. Edges are labelled with the mutations
     added at each step, so the reuse relationship and the minimal-reaction
@@ -365,7 +365,7 @@ def build_order_svg(palette: PaletteProtocol) -> str:
     targets = [(380, 70, "Variant A"), (380, 150, "Variant B"), (380, 230, "Variant C")]
 
     # Start node
-    out.append(_node(start[0], start[1], "WT (start)", p.success, p.success, fg, w=nw, h=nh))
+    out.append(_node(start[0], start[1], "Variant base (start)", p.success, p.success, fg, w=nw, h=nh))
     # Shared intermediate (dashed = reused)
     out.append(_node(inter[0], inter[1], "Intermediate", p.modified, p.modified, fg, w=nw, h=nh, dash="6 3"))
     out.append(_text(inter[0] + nw / 2, inter[1] - 10, "built once, reused ↓", size=9.0, fill=fg))

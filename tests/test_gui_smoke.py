@@ -32,13 +32,13 @@ class TestImports:
             PrimerPage,
             ProtocolPage,
             SettingsPage,
-            WtProteinPage,
+            VariantBaseProteinPage,
         )
 
         for cls in (
             InputPage,
             DatabankPage,
-            WtProteinPage,
+            VariantBaseProteinPage,
             ProtocolPage,
             PrimerPage,
             PlasmidPage,

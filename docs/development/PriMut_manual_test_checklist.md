@@ -63,7 +63,7 @@ narrowed window).
 - [ ] Shared mutations are **reused**: a variant that shares mutations with an
       existing construct does not re-introduce them.
 - [ ] Two variants that share **no** mutations each get their own reaction from
-      the wild type (they are never merged).
+      the variant base (they are never merged).
 - [ ] Toggling **colony-based** mode removes the plasmid-isolation step from the
       protocol and is preserved on re-export.
 - [ ] The protocol renders correctly in **HTML**, **PDF**, and **JSON** (all three

@@ -39,7 +39,7 @@ class InputPage(ScrollableFrame):
     """
     User input page.
 
-    Collects the WT DNA sequence, the target mutations (one variant per line,
+    Collects the Variant base DNA sequence, the target mutations (one variant per line,
     comma-separated), and the workflow parameters, then runs the complete
     primer + protocol workflow.
     """
@@ -64,16 +64,16 @@ class InputPage(ScrollableFrame):
         # behaviour and the PDB/UniProt-driven default variant prefix.
         self._loading_depth = 0  # re-entrancy guard for programmatic box edits
         self._prefix_depth = 0  # re-entrancy guard for programmatic prefix edits
-        self._last_dna = ""  # the WT sequence currently represented in the box
+        self._last_dna = ""  # the Variant base sequence currently represented in the box
         self._current_sequence_name: str | None = None  # name of that sequence
         self._prefix_source: str | None = None  # "pdb" | "uniprot" | "uniparc" | None (manual)
         # Plasmid state for gene-insertion primer design.
         self._plasmid: Plasmid | None = None  # parsed plasmid (None until uploaded)
         self._insertion_position: int | None = None  # 0-based insertion point on the plasmid
         # New Project wizard state: which variant-base path is active (I: plasmid+gene,
-        # II: WT+empty plasmid; III is the independent mutation extractor).
+        # II: Variant base+empty plasmid; III is the independent mutation extractor).
         self._variant_base_path: str | None = None  # "I" | "II" | None
-        self._path2_wt_set: bool = False  # Path II: a WT sequence is present
+        self._path2_variant_base_set: bool = False  # Path II: a Variant base sequence is present
         # Path I: the gene selected on the plasmid and its (authoritative) protein.
         self._path1_selected_feature: Any = None
         self._path1_selected_protein: str = ""
@@ -93,13 +93,13 @@ class InputPage(ScrollableFrame):
 
         s = scale_factor()
         # ------------------------------------------------------------------
-        # New Project wizard: the variant base (WT) is created via one of three
+        # New Project wizard: the variant base (Variant base) is created via one of three
         # paths. Paths I and II are complementary (only one may set the base);
         # path III (the mutation extractor) is independent.
         # ------------------------------------------------------------------
         self._base_tabs = QTabWidget()
         self._base_tabs.addTab(self._build_path_i_tab(palette, s), "1 · Plasmid + gene")
-        self._base_tabs.addTab(self._build_path_ii_tab(palette, s), "2 · WT + empty plasmid")
+        self._base_tabs.addTab(self._build_path_ii_tab(palette, s), "2 · Variant base + empty plasmid")
         self._base_tabs.addTab(self._build_path_iii_tab(palette, s), "3 · Mutation extractor")
         layout.addWidget(self._base_tabs)
 
@@ -109,7 +109,7 @@ class InputPage(ScrollableFrame):
         self._base_status_label.setWordWrap(True)
         layout.addWidget(self._base_status_label)
 
-        # Refresh the saved-sequence list (Path II) and the WT-dependent gating.
+        # Refresh the saved-sequence list (Path II) and the Variant base-dependent gating.
         self._refresh_db_sequences()
         self._update_base_tab_state()
 
@@ -173,7 +173,7 @@ class InputPage(ScrollableFrame):
         self._output_edit.setPlaceholderText(".")
         grid.addWidget(self._output_edit, 4, 1)
 
-        self._skip_databank_check = QCheckBox("Skip variant databank (build from WT)")
+        self._skip_databank_check = QCheckBox("Skip variant databank (build from Variant base)")
         grid.addWidget(self._skip_databank_check, 5, 0, 1, 2)
         layout.addWidget(params)
 
@@ -229,9 +229,9 @@ class InputPage(ScrollableFrame):
         """
         Refresh Path II's gating whenever the page is shown.
 
-        If the user went to the full Plasmid page to set the WT insertion point
+        If the user went to the full Plasmid page to set the Variant base insertion point
         and then returned here, the position is captured from the Plasmid page's
-        map and the "Insert WT" button is enabled automatically.
+        map and the "Insert Variant base" button is enabled automatically.
 
         :param event: the Qt show event.
         :return: None.
@@ -301,12 +301,12 @@ class InputPage(ScrollableFrame):
         gene_row_lay.addWidget(find_btn)
         lay.addWidget(gene_row)
 
-        # Optional WT sequence box + the three remote fetches (PDB / UniProt /
-        # UniParc), so a known WT protein/DNA can be loaded alongside the plasmid.
+        # Optional Variant base sequence box + the three remote fetches (PDB / UniProt /
+        # UniParc), so a known Variant base protein/DNA can be loaded alongside the plasmid.
         seq_label = QLabel("Wild-type sequence (optional — load from a file or a remote database)")
         seq_label.setStyleSheet(f"color: {palette.fg};")
         lay.addWidget(seq_label, alignment=Qt.AlignmentFlag.AlignLeft)
-        self._path1_dna_box = PlaceholderTextEdit(placeholder=">wt\nATGCGT…  (or paste raw DNA/RNA/protein)")
+        self._path1_dna_box = PlaceholderTextEdit(placeholder=">variant_base\nATGCGT…  (or paste raw DNA/RNA/protein)")
         self._path1_dna_box.setFixedHeight(round(90 * s))
         lay.addWidget(self._path1_dna_box)
 
@@ -337,7 +337,7 @@ class InputPage(ScrollableFrame):
             )
         path1_fetch_btn = QPushButton("Fetch")
         path1_fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        path1_fetch_btn.setToolTip("Retrieve the WT sequence from the RCSB (PDB), UniProt, or UniParc")
+        path1_fetch_btn.setToolTip("Retrieve the Variant base sequence from the RCSB (PDB), UniProt, or UniParc")
         path1_fetch_btn.clicked.connect(
             lambda: self._fetch_from_edits(
                 self._path1_pdb_edit,
@@ -363,7 +363,7 @@ class InputPage(ScrollableFrame):
         self._path1_done_btn = QPushButton("Done")
         self._path1_done_btn.setProperty("role", "primary")
         self._path1_done_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._path1_done_btn.setToolTip("Commit the selected gene as the project's variant base (WT).")
+        self._path1_done_btn.setToolTip("Commit the selected gene as the project's variant base (Variant base).")
         self._path1_done_btn.setEnabled(False)
         self._path1_done_btn.clicked.connect(self._path1_done)
         action_row_lay.addWidget(self._path1_done_btn)
@@ -372,11 +372,11 @@ class InputPage(ScrollableFrame):
 
     def _build_path_ii_tab(self, palette: Any, s: float) -> QWidget:
         """
-        Build Path II: separate WT sequence/FASTA input + upload of an empty plasmid.
+        Build Path II: separate Variant base sequence/FASTA input + upload of an empty plasmid.
 
-        The empty-plasmid upload is enabled only once a WT sequence is present. Once
+        The empty-plasmid upload is enabled only once a Variant base sequence is present. Once
         both are set, "Open plasmid" shows the full plasmid view for choosing the
-        insertion location; "Insert WT" splices the WT into the plasmid (visually)
+        insertion location; "Insert Variant base" splices the Variant base into the plasmid (visually)
         and saves the construct.
 
         :param palette: the active colour palette.
@@ -388,11 +388,11 @@ class InputPage(ScrollableFrame):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
 
-        # WT sequence input (DNA/RNA/protein — FASTA or raw).
+        # Variant base sequence input (DNA/RNA/protein — FASTA or raw).
         seq_label = QLabel("Wild-type sequence (DNA, RNA, or protein — FASTA or raw)")
         seq_label.setStyleSheet(f"color: {palette.fg};")
         lay.addWidget(seq_label, alignment=Qt.AlignmentFlag.AlignLeft)
-        self._dna_box = PlaceholderTextEdit(placeholder=">wt\nATGCGT…  (or paste raw DNA/RNA/protein)")
+        self._dna_box = PlaceholderTextEdit(placeholder=">variant_base\nATGCGT…  (or paste raw DNA/RNA/protein)")
         self._dna_box.setFixedHeight(round(150 * s))
         self._dna_box.textChanged.connect(self._on_dna_text_changed)
         lay.addWidget(self._dna_box)
@@ -447,7 +447,7 @@ class InputPage(ScrollableFrame):
         self._db_sequences_combo = QComboBox()
         self._db_sequences_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._db_sequences_combo.setToolTip(
-            "A sequence stored in the database (a databank variant or a saved WT sequence) "
+            "A sequence stored in the database (a databank variant or a saved Variant base sequence) "
             "whose DNA can be loaded as the template for a new mutation series."
         )
         db_seq_layout.addWidget(self._db_sequences_combo, 1)
@@ -461,7 +461,7 @@ class InputPage(ScrollableFrame):
         db_seq_layout.addWidget(refresh_db_btn)
         lay.addWidget(db_seq)
 
-        # Empty plasmid upload — gated on a WT sequence being present.
+        # Empty plasmid upload — gated on a Variant base sequence being present.
         plasmid_row = QWidget()
         plasmid_row_lay = QHBoxLayout(plasmid_row)
         plasmid_row_lay.setSpacing(8)
@@ -474,37 +474,39 @@ class InputPage(ScrollableFrame):
         choose_vec_btn.clicked.connect(self._path2_choose_plasmid)
         plasmid_row_lay.addWidget(choose_vec_btn)
         lay.addWidget(plasmid_row)
-        self._path2_plasmid_label = QLabel("Empty plasmid: not set (upload a WT sequence first)")
+        self._path2_plasmid_label = QLabel("Empty plasmid: not set (upload a Variant base sequence first)")
         self._path2_plasmid_label.setStyleSheet(f"color: {palette.fg_secondary};")
         self._path2_plasmid_label.setWordWrap(True)
         lay.addWidget(self._path2_plasmid_label)
 
-        # Open-plasmid + Insert WT row.
+        # Open-plasmid + Insert Variant base row.
         insert_row = QWidget()
         insert_row_lay = QHBoxLayout(insert_row)
         insert_row_lay.setSpacing(8)
         self._path2_open_btn = QPushButton("Open plasmid to choose insertion")
         self._path2_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._path2_open_btn.setToolTip(
-            "Show the full plasmid view and click the backbone to set the WT insertion point."
+            "Show the full plasmid view and click the backbone to set the Variant base insertion point."
         )
         self._path2_open_btn.setEnabled(False)
         self._path2_open_btn.clicked.connect(self._path2_open_plasmid)
         insert_row_lay.addWidget(self._path2_open_btn)
         insert_row_lay.addStretch(1)
-        self._path2_insert_btn = QPushButton("Insert WT")
+        self._path2_insert_btn = QPushButton("Insert Variant base")
         self._path2_insert_btn.setProperty("role", "primary")
         self._path2_insert_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._path2_insert_btn.setToolTip("Splice the WT into the plasmid at the chosen site and save the construct.")
+        self._path2_insert_btn.setToolTip(
+            "Splice the Variant base into the plasmid at the chosen site and save the construct."
+        )
         self._path2_insert_btn.setEnabled(False)
-        self._path2_insert_btn.clicked.connect(self._path2_insert_wt)
+        self._path2_insert_btn.clicked.connect(self._path2_insert_variant_base)
         insert_row_lay.addWidget(self._path2_insert_btn)
         lay.addWidget(insert_row)
         return tab
 
     def _build_path_iii_tab(self, palette: Any, s: float) -> QWidget:
         """
-        Build Path III: the mutation extractor (WT protein + variant FASTA(s) → mutations).
+        Build Path III: the mutation extractor (Variant base protein + variant FASTA(s) → mutations).
 
         :param palette: the active colour palette.
         :param s: the UI scale factor.
@@ -523,30 +525,33 @@ class InputPage(ScrollableFrame):
         ext_row_layout = QHBoxLayout(ext_row)
         ext_row_layout.setContentsMargins(0, 4, 0, 0)
         ext_row_layout.setSpacing(8)
-        ext_row_layout.addWidget(QLabel("WT sequence:"))
-        self._extract_wt_combo = QComboBox()
-        self._extract_wt_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._extract_wt_combo.setToolTip(
-            "The wild-type sequence the variant FASTA is aligned against (from the WT box or the database)."
+        ext_row_layout.addWidget(QLabel("Variant base sequence:"))
+        self._extract_variant_base_combo = QComboBox()
+        self._extract_variant_base_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._extract_variant_base_combo.setToolTip(
+            "The variant base sequence the variant FASTA is aligned against "
+            "(from the variant base box or the database)."
         )
-        ext_row_layout.addWidget(self._extract_wt_combo, 1)
+        ext_row_layout.addWidget(self._extract_variant_base_combo, 1)
         refresh_ext_btn = QPushButton("Refresh")
         refresh_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         refresh_ext_btn.clicked.connect(self._refresh_extract_sequences)
         ext_row_layout.addWidget(refresh_ext_btn)
         lay.addWidget(ext_row)
 
-        # Load the WT protein from a remote database (PDB / UniProt / UniParc), so a
-        # known WT can be fetched straight into the extractor's WT box.
-        self._extract_wt_box = PlaceholderTextEdit(placeholder=">wt_protein\nMKVLAN…  (or fetch from a database)")
-        self._extract_wt_box.setFixedHeight(round(90 * s))
-        lay.addWidget(self._extract_wt_box)
+        # Load the Variant base protein from a remote database (PDB / UniProt / UniParc), so a
+        # known Variant base can be fetched straight into the extractor's Variant base box.
+        self._extract_variant_base_box = PlaceholderTextEdit(
+            placeholder=">variant_base_protein\nMKVLAN…  (or fetch from a database)"
+        )
+        self._extract_variant_base_box.setFixedHeight(round(90 * s))
+        lay.addWidget(self._extract_variant_base_box)
 
         path3_fetch_row = QWidget()
         path3_fetch_lay = QHBoxLayout(path3_fetch_row)
         path3_fetch_lay.setContentsMargins(0, 4, 0, 0)
         path3_fetch_lay.setSpacing(8)
-        path3_fetch_lay.addWidget(QLabel("Fetch WT protein:"))
+        path3_fetch_lay.addWidget(QLabel("Fetch Variant base protein:"))
         self._path3_pdb_edit = QLineEdit()
         self._path3_pdb_edit.setPlaceholderText("PDB, e.g. 4HHB")
         self._path3_pdb_edit.setFixedWidth(round(90 * s))
@@ -561,14 +566,14 @@ class InputPage(ScrollableFrame):
         path3_fetch_btn = QPushButton("Fetch")
         path3_fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         path3_fetch_btn.setToolTip(
-            "Retrieve the WT protein from the RCSB (PDB), UniProt, or UniParc into the box above."
+            "Retrieve the Variant base protein from the RCSB (PDB), UniProt, or UniParc into the box above."
         )
         path3_fetch_btn.clicked.connect(
             lambda: self._fetch_from_edits(
                 self._path3_pdb_edit,
                 self._path3_uniprot_edit,
                 self._path3_uniparc_edit,
-                lambda seq, name: self._load_sequence_to(self._extract_wt_box, seq, name),
+                lambda seq, name: self._load_sequence_to(self._extract_variant_base_box, seq, name),
             )
         )
         path3_fetch_lay.addWidget(path3_fetch_btn)
@@ -591,7 +596,7 @@ class InputPage(ScrollableFrame):
         extract_ext_btn.setProperty("role", "primary")
         extract_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         extract_ext_btn.setToolTip(
-            "Align each variant FASTA sequence against the WT and add the extracted "
+            "Align each variant FASTA sequence against the Variant base and add the extracted "
             "mutations to the list below (one variant per line)."
         )
         extract_ext_btn.clicked.connect(self._extract_and_add)
@@ -603,23 +608,23 @@ class InputPage(ScrollableFrame):
 
     def _update_base_tab_state(self) -> None:
         """
-        Enable/disable the Path II plasmid controls based on the WT state.
+        Enable/disable the Path II plasmid controls based on the Variant base state.
 
         The empty-plasmid upload and the Open/Insert buttons are only usable once a
-        WT sequence is present (Path II requires the WT first).
+        Variant base sequence is present (Path II requires the Variant base first).
 
         :return: None.
         """
-        wt_present = bool(self._last_dna.strip())
-        self._path2_wt_set = wt_present
-        # The "Open plasmid" + "Insert WT" buttons need a plasmid AND a position; the
-        # plasmid chooser is enabled once a WT is present.
-        self._path2_open_btn.setEnabled(wt_present and self._path2_plasmid_loaded())
+        variant_base_present = bool(self._last_dna.strip())
+        self._path2_variant_base_set = variant_base_present
+        # The "Open plasmid" + "Insert Variant base" buttons need a plasmid AND a position; the
+        # plasmid chooser is enabled once a Variant base is present.
+        self._path2_open_btn.setEnabled(variant_base_present and self._path2_plasmid_loaded())
         self._path2_insert_btn.setEnabled(
-            wt_present and self._path2_plasmid_loaded() and self._insertion_position is not None
+            variant_base_present and self._path2_plasmid_loaded() and self._insertion_position is not None
         )
-        if not wt_present:
-            self._path2_plasmid_label.setText("Empty plasmid: upload a WT sequence first, then the plasmid.")
+        if not variant_base_present:
+            self._path2_plasmid_label.setText("Empty plasmid: upload a Variant base sequence first, then the plasmid.")
 
     def _set_base_status(self, path: str, text: str) -> None:
         """
@@ -773,13 +778,13 @@ class InputPage(ScrollableFrame):
 
     def _path1_done(self) -> None:
         """
-        Commit Path I's selected gene as the project's variant base (WT).
+        Commit Path I's selected gene as the project's variant base (Variant base).
 
-        The gene CDS (DNA) is stored as a WT sequence tagged with the project name
+        The gene CDS (DNA) is stored as a Variant base sequence tagged with the project name
         so the visual variant designer can use it as the template for new variants.
         """
         from primut.core import plasmid_map
-        from primut.io import wt_io
+        from primut.io import variant_base_io
 
         feature = getattr(self, "_path1_selected_feature", None)
         if self._plasmid is None or feature is None:
@@ -790,28 +795,32 @@ class InputPage(ScrollableFrame):
             self._status_label.setText("The selected gene has no CDS.")
             return
         project = self._project_edit.text().strip() or feature.name or "project"
-        wt_name = f"{project}_{feature.name}"
+        variant_base_name = f"{project}_{feature.name}"
         # Idempotent: only add if not already stored under this name.
-        if wt_io.get_wt_sequence(self._app.engine, wt_name) is None:
-            wt_io.add_wt_sequence(self._app.engine, wt_name, cds, protein=self._path1_selected_protein or None)
-        # Feed the CDS into the WT box so the variant designer works on it.
+        if variant_base_io.get_variant_base_sequence(self._app.engine, variant_base_name) is None:
+            variant_base_io.add_variant_base_sequence(
+                self._app.engine, variant_base_name, cds, protein=self._path1_selected_protein or None
+            )
+        # Feed the CDS into the Variant base box so the variant designer works on it.
         self._apply_sequence(cds, source=f"plasmid gene {feature.name}")
-        self._set_base_status("I", f"gene {feature.name!r} ({len(cds)} bp) saved as WT {wt_name!r}")
-        self._status_label.setText(
-            f"Variant base set: gene {feature.name!r} ({len(cds)} bp) saved as WT {wt_name!r} for project {project!r}."
+        self._set_base_status("I", f"gene {feature.name!r} ({len(cds)} bp) saved as variant base {variant_base_name!r}")
+        status_text = (
+            f"Variant base set: gene {feature.name!r} ({len(cds)} bp) "
+            f"saved as variant base {variant_base_name!r} for project {project!r}."
         )
+        self._status_label.setText(status_text)
         self._app.status(f"Variant base (gene {feature.name!r}) saved.")
 
     # ------------------------------------------------------------------
-    # Path II: WT + empty plasmid → insert the WT into the plasmid
+    # Path II: Variant base + empty plasmid → insert the Variant base into the plasmid
     # ------------------------------------------------------------------
 
     def _path2_choose_plasmid(self) -> None:
-        """Choose (and parse) Path II's empty plasmid; gated on a WT being present."""
+        """Choose (and parse) Path II's empty plasmid; gated on a Variant base being present."""
         from primut.core import plasmid_map
 
         if not self._last_dna.strip():
-            self._status_label.setText("Upload a WT sequence first, then the empty plasmid.")
+            self._status_label.setText("Upload a Variant base sequence first, then the empty plasmid.")
             return
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -833,10 +842,12 @@ class InputPage(ScrollableFrame):
             f"Empty plasmid: {plasmid.name!r} ({plasmid.length} bp). Open it to set the insertion site."
         )
         self._update_base_tab_state()
-        self._status_label.setText(f"Loaded empty plasmid {plasmid.name!r}. Open it to choose the WT insertion site.")
+        self._status_label.setText(
+            f"Loaded empty plasmid {plasmid.name!r}. Open it to choose the Variant base insertion site."
+        )
 
     def _path2_open_plasmid(self) -> None:
-        """Open the full-screen Plasmid page for choosing the WT insertion location."""
+        """Open the full-screen Plasmid page for choosing the Variant base insertion location."""
         if self._plasmid is None:
             self._status_label.setText("Choose an empty plasmid first.")
             return
@@ -847,15 +858,15 @@ class InputPage(ScrollableFrame):
             plasmid_page._enter_selection_mode(self._plasmid)
         self._app.show_frame("PlasmidPage")
         self._status_label.setText(
-            "On the Plasmid page: click the backbone to set the WT insertion point, then return here."
+            "On the Plasmid page: click the backbone to set the Variant base insertion point, then return here."
         )
 
-    def _path2_insert_wt(self) -> None:
+    def _path2_insert_variant_base(self) -> None:
         """
-        Splice the WT into Path II's plasmid at the chosen site (visually) and save it.
+        Splice the Variant base into Path II's plasmid at the chosen site (visually) and save it.
 
-        The full construct (plasmid + WT) is stored via the existing plasmid-construct
-        mechanism (role=plasmid) and the WT base is marked as set.
+        The full construct (plasmid + Variant base) is stored via the existing plasmid-construct
+        mechanism (role=plasmid) and the Variant base base is marked as set.
         """
         from primut.core import plasmid_map
         from primut.gui.pages.plasmid_page import PlasmidPage
@@ -872,52 +883,52 @@ class InputPage(ScrollableFrame):
         if self._insertion_position is None:
             self._status_label.setText("Open the plasmid and click the backbone to set the insertion point first.")
             return
-        wt_dna = self._last_dna.strip()
-        if not wt_dna:
-            self._status_label.setText("No WT sequence to insert.")
+        variant_base_dna = self._last_dna.strip()
+        if not variant_base_dna:
+            self._status_label.setText("No Variant base sequence to insert.")
             return
-        # Ensure the WT in the box is DNA (translate protein → not possible; require DNA).
-        if set(wt_dna.upper()) <= set("ACGTU"):
-            gene = wt_dna.upper().replace("U", "T")
+        # Ensure the Variant base in the box is DNA (translate protein → not possible; require DNA).
+        if set(variant_base_dna.upper()) <= set("ACGTU"):
+            gene = variant_base_dna.upper().replace("U", "T")
         else:
-            self._status_label.setText("The WT must be a DNA sequence to insert into the plasmid.")
+            self._status_label.setText("The Variant base must be a DNA sequence to insert into the plasmid.")
             return
         plasmid = self._plasmid
         position = self._insertion_position
         construct_dna = plasmid.sequence[:position] + gene + plasmid.sequence[position:]
         project = self._project_edit.text().strip() or plasmid.name
-        construct_name = f"{project}_{plasmid.name}_wt_ins{position + 1}"
-        from primut.io import wt_io
+        construct_name = f"{project}_{plasmid.name}_variant_base_ins{position + 1}"
+        from primut.io import variant_base_io
 
         meta = {
             "plasmid_name": plasmid.name,
             "insertion_position": position,
             "gene": gene,
-            "gene_name": "WT",
+            "gene_name": "Variant base",
             "gene_length": len(gene),
             "is_circular": plasmid.is_circular,
             "construct_length": len(construct_dna),
         }
         import json
 
-        if wt_io.get_wt_sequence(self._app.engine, construct_name) is None:
-            wt_io.add_plasmid_construct(
+        if variant_base_io.get_variant_base_sequence(self._app.engine, construct_name) is None:
+            variant_base_io.add_plasmid_construct(
                 self._app.engine,
                 construct_name,
                 construct_dna,
-                description=f"Empty plasmid {plasmid.name} with the WT inserted at position {position + 1}.",
+                description=f"Empty plasmid {plasmid.name} with the Variant base inserted at position {position + 1}.",
                 plasmid_meta=json.dumps(meta),
             )
-        self._set_base_status("II", f"WT inserted into {plasmid.name!r}; construct {construct_name!r} saved")
-        # Show the inserted WT on the Path I full map (visual confirmation).
+        self._set_base_status("II", f"Variant base inserted into {plasmid.name!r}; construct {construct_name!r} saved")
+        # Show the inserted Variant base on the Path I full map (visual confirmation).
         self._path1_plasmid_map.set_plasmid(
             plasmid_map.Plasmid(name=plasmid.name, sequence=plasmid.sequence, is_circular=plasmid.is_circular)
         )
-        self._path1_plasmid_map.set_inserted_gene(position, position + len(gene), "#4CAF50", "WT")
+        self._path1_plasmid_map.set_inserted_gene(position, position + len(gene), "#4CAF50", "Variant base")
         self._status_label.setText(
-            f"Inserted WT into {plasmid.name!r} at position {position + 1}. Saved as {construct_name!r}."
+            f"Inserted Variant base into {plasmid.name!r} at position {position + 1}. Saved as {construct_name!r}."
         )
-        self._app.status(f"WT inserted into plasmid; construct {construct_name!r} saved.")
+        self._app.status(f"Variant base inserted into plasmid; construct {construct_name!r} saved.")
 
     # ------------------------------------------------------------------
     # Sequence sourcing: upload, fetch (PDB / UniProt), and auto-conversion
@@ -1047,13 +1058,13 @@ class InputPage(ScrollableFrame):
         Populate the "Start from saved sequence" combo from the database.
 
         Lists every constructed variant (databank) that has a stored DNA, grouped
-        by project, followed by any saved wild-type sequences. Each entry's
+        by project, followed by any saved variant base sequences. Each entry's
         display text carries the label, its project (for variants), and its
         mutations (for variants) so the user can pick the right construct.
 
         :return: None.
         """
-        from primut.io import databank_io, wt_io
+        from primut.io import databank_io, variant_base_io
 
         engine = self._app.engine
         current = self._db_sequences_combo.currentText()
@@ -1073,14 +1084,16 @@ class InputPage(ScrollableFrame):
                 self._db_sequence_entries.append(
                     {"display": display, "dna": dna, "name": v.label, "project": v.project or ""}
                 )
-            wt_sequences = wt_io.load_wt_sequences(engine)
-            wt_sequences.sort(key=lambda s: s.name)
-            for wt in wt_sequences:
-                if not wt.dna:
+            variant_base_sequences = variant_base_io.load_variant_base_sequences(engine)
+            variant_base_sequences.sort(key=lambda s: s.name)
+            for variant_base in variant_base_sequences:
+                if not variant_base.dna:
                     continue
-                display = f"{wt.name}   (WT)"
+                display = f"{variant_base.name}   (Variant base)"
                 self._db_sequences_combo.addItem(display)
-                self._db_sequence_entries.append({"display": display, "dna": wt.dna, "name": wt.name, "project": ""})
+                self._db_sequence_entries.append(
+                    {"display": display, "dna": variant_base.dna, "name": variant_base.name, "project": ""}
+                )
         except Exception as exc:
             self._db_sequences_combo.blockSignals(False)
             self._status_label.setText(f"Could not list database sequences: {exc}")
@@ -1363,44 +1376,44 @@ class InputPage(ScrollableFrame):
         self._status_label.setText("Added a new variant line — enter its mutations (comma-separated).")
 
     # ------------------------------------------------------------------
-    # Mutation extraction (align a variant FASTA against a WT sequence)
+    # Mutation extraction (align a variant FASTA against a Variant base sequence)
     # ------------------------------------------------------------------
 
     def _refresh_extract_sequences(self) -> None:
         """
-        Populate the extractor's WT-sequence combo.
+        Populate the extractor's Variant base-sequence combo.
 
         The first entry is the sequence currently loaded in the DNA box (if any);
         the remaining entries are the protein sequences stored in the database
-        (constructed variants with a DNA, then saved WT sequences).
+        (constructed variants with a DNA, then saved Variant base sequences).
 
         :return: None.
         """
-        from primut.io import databank_io, wt_io
+        from primut.io import databank_io, variant_base_io
 
-        current = self._extract_wt_combo.currentText()
+        current = self._extract_variant_base_combo.currentText()
         self._extract_entries: list[dict[str, str]] = []
-        self._extract_wt_combo.blockSignals(True)
-        self._extract_wt_combo.clear()
+        self._extract_variant_base_combo.blockSignals(True)
+        self._extract_variant_base_combo.clear()
 
-        # The sequence currently in the extractor's WT box (e.g. fetched from a
+        # The sequence currently in the extractor's Variant base box (e.g. fetched from a
         # database) is the natural reference for this path.
-        wt_box_seq = self._extract_wt_box.get_content().strip()
-        if wt_box_seq:
-            display = "(WT protein in the box)"
-            self._extract_wt_combo.addItem(display)
-            self._extract_entries.append({"display": display, "seq": wt_box_seq})
+        variant_base_box_seq = self._extract_variant_base_box.get_content().strip()
+        if variant_base_box_seq:
+            display = "(Variant base protein in the box)"
+            self._extract_variant_base_combo.addItem(display)
+            self._extract_entries.append({"display": display, "seq": variant_base_box_seq})
         # A sequence pasted into the main DNA box is also a valid reference.
         box_seq = self._dna_box.get_content().strip()
         if box_seq:
             display = "(current sequence in the box)"
-            self._extract_wt_combo.addItem(display)
+            self._extract_variant_base_combo.addItem(display)
             self._extract_entries.append({"display": display, "seq": box_seq})
 
         engine = self._app.engine
         try:
             table = int(self._app.config_manager.get_config().translation_table)
-            # Constructed variants that carry a DNA, then saved WT sequences.
+            # Constructed variants that carry a DNA, then saved Variant base sequences.
             for v in databank_io.search_variants(engine, ""):
                 if not v.dna:
                     continue
@@ -1408,29 +1421,29 @@ class InputPage(ScrollableFrame):
                 if not protein:
                     continue
                 display = f"{v.label}   ·   {v.project or 'no project'}"
-                self._extract_wt_combo.addItem(display)
+                self._extract_variant_base_combo.addItem(display)
                 self._extract_entries.append({"display": display, "seq": protein})
-            for wt in wt_io.load_wt_sequences(engine):
-                if not wt.dna:
+            for variant_base in variant_base_io.load_variant_base_sequences(engine):
+                if not variant_base.dna:
                     continue
-                protein = _dna_to_protein(wt.dna, table)
+                protein = _dna_to_protein(variant_base.dna, table)
                 if not protein:
                     continue
-                display = f"{wt.name}   (WT)"
-                self._extract_wt_combo.addItem(display)
+                display = f"{variant_base.name}   (Variant base)"
+                self._extract_variant_base_combo.addItem(display)
                 self._extract_entries.append({"display": display, "seq": protein})
         except Exception as exc:
-            self._extract_wt_combo.blockSignals(False)
-            self._status_label.setText(f"Could not list wild-type sequences: {exc}")
+            self._extract_variant_base_combo.blockSignals(False)
+            self._status_label.setText(f"Could not list variant base sequences: {exc}")
             return
 
         if current and any(e["display"] == current for e in self._extract_entries):
-            self._extract_wt_combo.setCurrentText(current)
+            self._extract_variant_base_combo.setCurrentText(current)
         elif self._extract_entries:
-            self._extract_wt_combo.setCurrentIndex(0)
+            self._extract_variant_base_combo.setCurrentIndex(0)
         else:
-            self._extract_wt_combo.addItem("(no wild-type sequence available)")
-        self._extract_wt_combo.blockSignals(False)
+            self._extract_variant_base_combo.addItem("(no variant base sequence available)")
+        self._extract_variant_base_combo.blockSignals(False)
 
     def _choose_extract_fasta(self) -> None:
         """Open a file picker for the variant protein FASTA."""
@@ -1440,9 +1453,9 @@ class InputPage(ScrollableFrame):
 
     def _extract_and_add(self) -> None:
         """
-        Align each variant FASTA sequence against the chosen WT and add the extracted mutations.
+        Align each variant FASTA sequence against the chosen Variant base and add the extracted mutations.
 
-        Each variant FASTA record is aligned against the chosen wild-type sequence;
+        Each variant FASTA record is aligned against the chosen variant base sequence;
         the detected mutations are appended to the mutations box, one variant per
         line (comma-separated within a variant).
 
@@ -1451,14 +1464,14 @@ class InputPage(ScrollableFrame):
         from primut.core.alignment import find_mutations_from_alignment
         from primut.io.fasta import read_fasta
 
-        index = self._extract_wt_combo.currentIndex()
+        index = self._extract_variant_base_combo.currentIndex()
         if index < 0 or index >= len(self._extract_entries):
-            self._status_label.setText("Choose a wild-type sequence first.")
+            self._status_label.setText("Choose a variant base sequence first.")
             return
-        wt_seq = self._extract_entries[index]["seq"]
+        variant_base_seq = self._extract_entries[index]["seq"]
         fasta_path = self._extract_fasta_edit.text().strip()
-        if not wt_seq:
-            self._status_label.setText("The chosen wild-type sequence is empty.")
+        if not variant_base_seq:
+            self._status_label.setText("The chosen variant base sequence is empty.")
             return
         if not fasta_path:
             self._status_label.setText("Choose a variant FASTA file first.")
@@ -1475,12 +1488,12 @@ class InputPage(ScrollableFrame):
         new_lines: list[str] = []
         total = 0
         for _header, variant_seq in records:
-            mutations, _identity, _n = find_mutations_from_alignment(wt_seq, variant_seq)
+            mutations, _identity, _n = find_mutations_from_alignment(variant_base_seq, variant_seq)
             if mutations:
                 new_lines.append(",".join(mutations))
                 total += len(mutations)
         if not new_lines:
-            self._status_label.setText("No mutations detected (the variant matches the wild type).")
+            self._status_label.setText("No mutations detected (the variant matches the variant base).")
             return
 
         existing = self._variant_lines()
@@ -1510,7 +1523,7 @@ class InputPage(ScrollableFrame):
 
         Used to name committed variants so the label includes the sequence.
 
-        :return: the sequence name (PDB/UniProt if known, else the prefix, else ``"WT"``).
+        :return: the sequence name (PDB/UniProt if known, else the prefix, else ``"Variant base"``).
         """
         if self._current_sequence_name:
             return self._sanitize_name(self._current_sequence_name)
@@ -1523,7 +1536,7 @@ class InputPage(ScrollableFrame):
         acc = self._uniprot_edit.text().strip()
         if acc:
             return self._sanitize_name(acc)
-        return "WT"
+        return "Variant base"
 
     def _project_name(self) -> str:
         """
@@ -1633,7 +1646,7 @@ class InputPage(ScrollableFrame):
                 next_num += 1
                 label = f"{prefix}{next_num:02d}"
             databank_io.add_variant(
-                engine, label, ",".join(mutations), dna=dna, wt_label=name, project=self._project_name()
+                engine, label, ",".join(mutations), dna=dna, variant_base_label=name, project=self._project_name()
             )
             existing[label] = ",".join(mutations)
             recorded.add(key)
@@ -1690,7 +1703,7 @@ class InputPage(ScrollableFrame):
             self._apply_sequence(new_content, source="paste")
         else:
             self._last_dna = new_content
-        # Path II gating: the empty-plasmid upload is enabled once a WT is present.
+        # Path II gating: the empty-plasmid upload is enabled once a Variant base is present.
         if getattr(self, "_path2_open_btn", None) is not None:
             self._update_base_tab_state()
 
@@ -1841,8 +1854,8 @@ class InputPage(ScrollableFrame):
 
         :param result: the dict returned by the background worker.
         :param prefix: the variant prefix used.
-        :param dna: the wild-type DNA used.
-        :param protein: the wild-type protein (best-effort).
+        :param dna: the variant base DNA used.
+        :param protein: the variant base protein (best-effort).
         :param pdb_code: the PDB identifier, or ``None``.
         :param uniprot_accession: the UniProt accession, or ``None``.
         :param mutations_raw: the raw target-mutations text.
@@ -1974,7 +1987,7 @@ class InputPage(ScrollableFrame):
         self._refresh_workflows()
 
     def _undo_last(self) -> None:
-        """Undo the last change (databank/WT undo)."""
+        """Undo the last change (databank/Variant base undo)."""
         if self._app.undo_stack:
             self._app.undo_stack.pop()
             self._status_label.setText("Undone.")
@@ -1984,7 +1997,7 @@ class InputPage(ScrollableFrame):
 
 def _dna_to_protein(dna: str, table: int) -> str:
     """
-    Translate a DNA sequence to protein (best effort, for the extractor's WT list).
+    Translate a DNA sequence to protein (best effort, for the extractor's Variant base list).
 
     :param dna: the DNA sequence (may carry a FASTA header / whitespace).
     :param table: the genetic-code table number.

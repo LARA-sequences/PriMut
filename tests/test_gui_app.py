@@ -184,7 +184,7 @@ def test_input_page_apply_sequence_keeps_dna_and_shows_protein(app_instance, qap
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    page._apply_sequence(">wt\nATG AAA \nAGC TCT\nACG AGT", source="test")
+    page._apply_sequence(">variant_base\nATG AAA \nAGC TCT\nACG AGT", source="test")
     qapp.processEvents()
     # The DNA is kept (the workflow needs it) and the status shows the protein.
     assert "ATG" in page._dna_box.get_content()
@@ -214,14 +214,14 @@ def test_input_page_fetch_requires_an_id(app_instance, qapp) -> None:
 
 
 def test_input_page_lists_database_sequences(app_instance, qapp) -> None:
-    """The 'Start from saved sequence' combo lists stored variants + WT sequences."""
+    """The 'Start from saved sequence' combo lists stored variants + Variant base sequences."""
     from primut.gui.pages.input_page import InputPage
-    from primut.io import databank_io, wt_io
+    from primut.io import databank_io, variant_base_io
 
     engine = app_instance.engine
-    # Seed a databank variant (with DNA) and a saved WT sequence.
-    databank_io.add_variant(engine, "4HHB-03", "K2N,K3N", dna="ATGAAG" * 20, wt_label="4HHB", project="4HHB")
-    wt_io.add_wt_sequence(engine, "MYWT", dna="ATGAAA" * 20, protein="MK")
+    # Seed a databank variant (with DNA) and a saved Variant base sequence.
+    databank_io.add_variant(engine, "4HHB-03", "K2N,K3N", dna="ATGAAG" * 20, variant_base_label="4HHB", project="4HHB")
+    variant_base_io.add_variant_base_sequence(engine, "MYWT", dna="ATGAAA" * 20, protein="MK")
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
     page._refresh_db_sequences()
@@ -240,7 +240,7 @@ def test_input_page_use_db_sequence_loads_dna_as_template(app_instance, qapp) ->
 
     engine = app_instance.engine
     dna = "ATG" + "AAG" * 30 + "TAA"
-    databank_io.add_variant(engine, "4HHB-03", "K2N,K3N", dna=dna, wt_label="4HHB", project="4HHB")
+    databank_io.add_variant(engine, "4HHB-03", "K2N,K3N", dna=dna, variant_base_label="4HHB", project="4HHB")
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
     page._refresh_db_sequences()
@@ -274,7 +274,7 @@ def test_input_page_use_db_sequence_commits_previous_on_rollover(app_instance, q
     qapp.processEvents()
     # Now start from a stored database sequence.
     other_dna = "ATG" + "AAA" * 30 + "TAA"
-    databank_io.add_variant(engine, "OLD-01", "K5N", dna=other_dna, wt_label="OLD", project="OLD")
+    databank_io.add_variant(engine, "OLD-01", "K5N", dna=other_dna, variant_base_label="OLD", project="OLD")
     page._refresh_db_sequences()
     for i in range(page._db_sequences_combo.count()):
         if "OLD-01" in page._db_sequences_combo.itemText(i):
@@ -348,7 +348,7 @@ def test_input_page_has_three_wizard_tabs(app_instance, qapp) -> None:
     assert isinstance(page, InputPage)
     assert page._base_tabs is not None
     tabs = [page._base_tabs.tabText(i) for i in range(page._base_tabs.count())]
-    assert tabs == ["1 · Plasmid + gene", "2 · WT + empty plasmid", "3 · Mutation extractor"]
+    assert tabs == ["1 · Plasmid + gene", "2 · Variant base + empty plasmid", "3 · Mutation extractor"]
     # The path I full-screen map and path II controls exist.
     assert page._path1_plasmid_map is not None
     assert page._path1_done_btn is not None
@@ -357,12 +357,12 @@ def test_input_page_has_three_wizard_tabs(app_instance, qapp) -> None:
 
 
 def test_input_page_path_i_has_fetch_controls(app_instance, qapp) -> None:
-    """Path I offers a WT sequence box + the three remote fetch fields + Fetch button."""
+    """Path I offers a Variant base sequence box + the three remote fetch fields + Fetch button."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # A WT sequence box and the three identifier fields exist in Path I.
+    # A Variant base sequence box and the three identifier fields exist in Path I.
     assert page._path1_dna_box is not None
     assert page._path1_pdb_edit is not None
     assert page._path1_uniprot_edit is not None
@@ -374,13 +374,13 @@ def test_input_page_path_i_has_fetch_controls(app_instance, qapp) -> None:
 
 
 def test_input_page_path_iii_has_fetch_controls(app_instance, qapp) -> None:
-    """Path III offers a WT-protein box + the three remote fetch fields + Fetch button."""
+    """Path III offers a Variant base-protein box + the three remote fetch fields + Fetch button."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # A WT-protein box and the three identifier fields exist in Path III.
-    assert page._extract_wt_box is not None
+    # A Variant base-protein box and the three identifier fields exist in Path III.
+    assert page._extract_variant_base_box is not None
     assert page._path3_pdb_edit is not None
     assert page._path3_uniprot_edit is not None
     assert page._path3_uniparc_edit is not None
@@ -396,14 +396,15 @@ def test_input_page_fetch_into_path_boxes(app_instance, qapp) -> None:
     page._load_sequence_to(page._path1_dna_box, "MKVLANF" * 3, "P68871")
     qapp.processEvents()
     assert "MKVLANF" in page._path1_dna_box.get_content()
-    page._load_sequence_to(page._extract_wt_box, "MKVLANF" * 3, "P68871")
+    page._load_sequence_to(page._extract_variant_base_box, "MKVLANF" * 3, "P68871")
     qapp.processEvents()
-    assert "MKVLANF" in page._extract_wt_box.get_content()
-    # The fetched WT protein is offered as a reference in the extractor combo.
+    assert "MKVLANF" in page._extract_variant_base_box.get_content()
+    # The fetched Variant base protein is offered as a reference in the extractor combo.
     page._refresh_extract_sequences()
     qapp.processEvents()
     assert any(
-        "(WT protein in the box)" in page._extract_wt_combo.itemText(i) for i in range(page._extract_wt_combo.count())
+        "(Variant base protein in the box)" in page._extract_variant_base_combo.itemText(i)
+        for i in range(page._extract_variant_base_combo.count())
     )
 
 
@@ -424,9 +425,9 @@ def test_input_page_fetch_from_edits_requires_an_id(app_instance, qapp) -> None:
 
 
 def test_input_page_path_i_select_gene_and_done_saves_wt(app_instance, qapp) -> None:
-    """Path I: upload a plasmid, select a gene, Done saves the gene CDS as a WT."""
+    """Path I: upload a plasmid, select a gene, Done saves the gene CDS as a Variant base."""
     from primut.gui.pages.input_page import InputPage
-    from primut.io import wt_io
+    from primut.io import variant_base_io
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
@@ -443,22 +444,22 @@ def test_input_page_path_i_select_gene_and_done_saves_wt(app_instance, qapp) -> 
     page._project_edit.setText("TESTPROJ")
     page._path1_done()
     qapp.processEvents()
-    # The WT is saved and the CDS is loaded into the box for the variant designer.
-    wt = wt_io.get_wt_sequence(app_instance.engine, "TESTPROJ_gfp")
-    assert wt is not None
-    assert wt.dna == "ATG" + "GAA" * 8 + "TAA"
+    # The Variant base is saved and the CDS is loaded into the box for the variant designer.
+    variant_base = variant_base_io.get_variant_base_sequence(app_instance.engine, "TESTPROJ_gfp")
+    assert variant_base is not None
+    assert variant_base.dna == "ATG" + "GAA" * 8 + "TAA"
     assert page._variant_base_path == "I"
     assert "TESTPROJ_gfp" in page._status_label.text()
 
 
-def test_input_page_path_ii_wt_gates_plasmid_upload(app_instance, qapp, tmp_path) -> None:
-    """Path II: the empty-plasmid upload is refused until a WT sequence is present."""
+def test_input_page_path_ii_variant_base_gates_plasmid_upload(app_instance, qapp, tmp_path) -> None:
+    """Path II: the empty-plasmid upload is refused until a Variant base sequence is present."""
     from primut.core import plasmid_map
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # No WT yet → the gate refuses the plasmid.
+    # No Variant base yet → the gate refuses the plasmid.
     assert page._last_dna == ""
     fasta = tmp_path / "empty_plasmid.fasta"
     fasta.write_text(">v\n" + "ACGT" * 50 + "\n", encoding="utf-8")
@@ -467,55 +468,55 @@ def test_input_page_path_ii_wt_gates_plasmid_upload(app_instance, qapp, tmp_path
     with patch("primut.gui.pages.input_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
         page._path2_choose_plasmid()
     qapp.processEvents()
-    assert page._plasmid is None  # refused: no WT
-    assert "WT sequence first" in page._status_label.text()
-    # Now set a WT (DNA) → the plasmid is accepted.
+    assert page._plasmid is None  # refused: no Variant base
+    assert "Variant base sequence first" in page._status_label.text()
+    # Now set a Variant base (DNA) → the plasmid is accepted.
     page._last_dna = "ATG" + "GAA" * 8 + "TAA"
     page._update_base_tab_state()
     with patch("primut.gui.pages.input_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
         page._path2_choose_plasmid()
     qapp.processEvents()
-    assert page._plasmid is not None  # accepted: WT present
+    assert page._plasmid is not None  # accepted: Variant base present
     assert page._path2_open_btn.isEnabled()
     del plasmid_map
 
 
-def test_input_page_path_ii_insert_wt_saves_construct(app_instance, qapp) -> None:
-    """Path II: inserting the WT into the plasmid saves a role=plasmid construct."""
+def test_input_page_path_ii_insert_variant_base_saves_construct(app_instance, qapp) -> None:
+    """Path II: inserting the Variant base into the plasmid saves a role=plasmid construct."""
     from primut.gui.pages.input_page import InputPage
-    from primut.io import wt_io
+    from primut.io import variant_base_io
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # WT DNA + an empty plasmid + a chosen insertion point.
-    wt_dna = "ATG" + "GAA" * 8 + "TAA"
-    page._last_dna = wt_dna
+    # Variant base DNA + an empty plasmid + a chosen insertion point.
+    variant_base_dna = "ATG" + "GAA" * 8 + "TAA"
+    page._last_dna = variant_base_dna
     page._plasmid = _test_plasmid()  # 120 bp circular
     page._insertion_position = 50
     page._project_edit.setText("TESTPROJ")
-    page._path2_insert_wt()
+    page._path2_insert_variant_base()
     qapp.processEvents()
-    # The construct is stored (role=plasmid) and the WT base is marked as set.
+    # The construct is stored (role=plasmid) and the Variant base base is marked as set.
     assert page._variant_base_path == "II"
-    construct = wt_io.get_wt_sequence(app_instance.engine, "TESTPROJ_TESTV_wt_ins51")
+    construct = variant_base_io.get_variant_base_sequence(app_instance.engine, "TESTPROJ_TESTV_variant_base_ins51")
     assert construct is not None
-    # The construct is the plasmid with the WT spliced in at position 50.
-    expected = _test_plasmid().sequence[:50] + wt_dna + _test_plasmid().sequence[50:]
+    # The construct is the plasmid with the Variant base spliced in at position 50.
+    expected = _test_plasmid().sequence[:50] + variant_base_dna + _test_plasmid().sequence[50:]
     assert construct.dna == expected
-    # The inserted WT is shown on the path I full map (visual confirmation).
+    # The inserted Variant base is shown on the path I full map (visual confirmation).
     assert page._path1_plasmid_map.inserted_gene() is not None
     # The variant-base indicator is set.
     assert "path II" in page._base_status_label.text()
 
 
 def test_input_page_shown_refreshes_path_ii_gating(app_instance, qapp) -> None:
-    """ShowEvent captures the Plasmid-page insertion point and enables Insert WT."""
+    """ShowEvent captures the Plasmid-page insertion point and enables Insert Variant base."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    wt_dna = "ATG" + "GAA" * 8 + "TAA"
-    page._last_dna = wt_dna
+    variant_base_dna = "ATG" + "GAA" * 8 + "TAA"
+    page._last_dna = variant_base_dna
     page._plasmid = _test_plasmid()
     page._insertion_position = None  # not set yet on this page
     page._update_base_tab_state()
@@ -549,7 +550,7 @@ def test_input_page_paths_i_ii_mutually_exclusive(app_instance, qapp) -> None:
     assert page._variant_base_path == "I"
     # Path III (the mutation extractor) is independent and remains usable.
     assert page._extract_fasta_edit is not None
-    assert page._extract_wt_combo is not None
+    assert page._extract_variant_base_combo is not None
 
 
 def test_input_page_plasmid_primers_carry_flanks(app_instance, qapp) -> None:
@@ -777,27 +778,27 @@ def test_input_page_new_variant_keeps_rows(app_instance, qapp) -> None:
 
 
 def test_input_page_extract_and_add_to_mutations(app_instance, qapp, tmp_path) -> None:
-    """Extracting a variant FASTA against the WT appends one line per variant."""
+    """Extracting a variant FASTA against the Variant base appends one line per variant."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # Load a WT protein into the box (the extractor's default reference).
+    # Load a Variant base protein into the box (the extractor's default reference).
     # Positions: 1=M 2=V 3=L 4=S 5=P ... 9=K 10=N 11=V
-    wt = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSH"
-    page._apply_sequence(wt, source="test")
+    variant_base = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSH"
+    page._apply_sequence(variant_base, source="test")
     qapp.processEvents()
     page._refresh_extract_sequences()
     qapp.processEvents()
-    # A variant FASTA with two sequences, each differing from the WT at one site
+    # A variant FASTA with two sequences, each differing from the Variant base at one site
     # (real amino-acid substitutions so BLOSUM62 alignment is unambiguous).
-    var1 = wt[:4] + "A" + wt[5:]  # position 5: P -> A
-    var2 = wt[:9] + "K" + wt[10:]  # position 10: N -> K
+    var1 = variant_base[:4] + "A" + variant_base[5:]  # position 5: P -> A
+    var2 = variant_base[:9] + "K" + variant_base[10:]  # position 10: N -> K
     fasta = tmp_path / "variants.fasta"
     fasta.write_text(f">var1\n{var1}\n>var2\n{var2}\n", encoding="utf-8")
     page._extract_fasta_edit.setText(str(fasta))
     # The current box sequence must be the selected reference.
-    assert page._extract_entries[0]["seq"] == wt
+    assert page._extract_entries[0]["seq"] == variant_base
     page._extract_and_add()
     qapp.processEvents()
     lines = [ln for ln in page._raw_lines() if ln]
@@ -1071,7 +1072,7 @@ def test_protocol_html_view_renders(qapp) -> None:
     protocol = Protocol(
         title="In-Window Protocol",
         final_variants=[Variant("A-01", ["N1G"])],
-        rounds=[ProtocolRound(1, [ProtocolStep("A-01", "WT", ["N1G"])])],
+        rounds=[ProtocolRound(1, [ProtocolStep("A-01", "Variant base", ["N1G"])])],
         all_variants=[Variant("A-01", ["N1G"])],
         mode="standard",
     )
@@ -1210,7 +1211,7 @@ def test_workflow_recall_restores_inputs(app_instance, qapp) -> None:
         title="Recalled Protocol",
         variant_prefix="9XYZ-",
         final_variants=[Variant("9XYZ-01", ["K2N"])],
-        rounds=[ProtocolRound(1, [ProtocolStep("9XYZ-01", "WT", ["K2N"])])],
+        rounds=[ProtocolRound(1, [ProtocolStep("9XYZ-01", "Variant base", ["K2N"])])],
         all_variants=[Variant("9XYZ-01", ["K2N"])],
         mode="colony_based",
     )
@@ -1440,7 +1441,9 @@ def _seed_project_variants(app_instance, template_dna: str, project: str, labels
     from primut.io import databank_io
 
     for label, muts in labels_muts:
-        databank_io.add_variant(app_instance.engine, label, muts, dna=template_dna, wt_label=project, project=project)
+        databank_io.add_variant(
+            app_instance.engine, label, muts, dna=template_dna, variant_base_label=project, project=project
+        )
 
 
 def test_databank_has_correct_mutations_button(app_instance, qapp, template_dna) -> None:
@@ -1513,7 +1516,7 @@ def test_correction_save_stores_construct_for_reiteration(app_instance, qapp, te
     corrected = databank_io.variants_for_project(app_instance.engine, "Alpha")
     fix_labels = [v.label for v in corrected if v.label.startswith("A-01-fix")]
     assert fix_labels, "the corrected construct was not stored in the databank"
-    # It carries the full intended set and the WT DNA (so it can be corrected again).
+    # It carries the full intended set and the Variant base DNA (so it can be corrected again).
     fix = databank_io.get_variant(app_instance.engine, fix_labels[0])
     assert fix is not None
     assert set((fix.mutations or "").split(",")) == {"K2N", "L3A", "R5L"}
@@ -1580,10 +1583,10 @@ def test_databank_project_table_columns_and_open(app_instance, qapp, template_dn
     # Headers are the five tabular columns.
     headers = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
     assert headers == ["Project", "Variants", "Mutations", "Source", "Updated"]
-    # The source column reflects the WT label and the updated column is a date string.
+    # The source column reflects the Variant base label and the updated column is a date string.
     source = table.item(0, 3).text()
     updated = table.item(0, 4).text()
-    assert source == "Alpha"  # wt_label defaults to the project name in the seed helper
+    assert source == "Alpha"  # variant_base_label defaults to the project name in the seed helper
     assert "-" in updated  # a rendered date
     # Clicking the row opens that project.
     db._on_project_row_clicked(table.item(0, 0))
@@ -1639,7 +1642,7 @@ def test_databank_variants_view_rows(app_instance, qapp, template_dna) -> None:
 
 def test_databank_protein_view_full_sequences(app_instance, qapp, template_dna) -> None:
     """The protein view shows each variant's full protein sequence."""
-    from primut.core.variant_sequence import apply_mutations_to_protein, wt_protein
+    from primut.core.variant_sequence import apply_mutations_to_protein, variant_base_protein
 
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
     db = app_instance._page("DatabankPage")
@@ -1647,14 +1650,14 @@ def test_databank_protein_view_full_sequences(app_instance, qapp, template_dna) 
     db._set_view("protein")
     qapp.processEvents()
     table = int(app_instance.config_manager.get_config().translation_table)
-    wt = wt_protein(template_dna, table=table)
+    variant_base = variant_base_protein(template_dna, table=table)
     assert db._view_list.count() == 2
     texts = [db._view_list.item(i).text() for i in range(db._view_list.count())]
     # Each row is "label: <full protein>".
     for t in texts:
         assert ": " in t
-    # The A-01 protein (WT with K2N) is present in full.
-    a01 = apply_mutations_to_protein(wt, "K2N")
+    # The A-01 protein (Variant base with K2N) is present in full.
+    a01 = apply_mutations_to_protein(variant_base, "K2N")
     assert any(a01 in t for t in texts)
     assert any(t.startswith("A-01: ") for t in texts)
 
@@ -1669,7 +1672,7 @@ def test_databank_dna_view_full_sequences(app_instance, qapp, template_dna) -> N
     assert db._view == "dna"
     assert db._view_list.count() == 1
     text = db._view_list.item(0).text()
-    # The full DNA (WT template with the mutation's codon changed) is present.
+    # The full DNA (Variant base template with the mutation's codon changed) is present.
     assert text.startswith("A-01: ")
     seq = text.split(": ", 1)[1]
     assert len(seq) == len(template_dna)
@@ -1704,7 +1707,7 @@ def test_databank_view_export_protein_and_dna_fasta(app_instance, qapp, template
     """Exporting the protein / dna views yields FASTA with the full sequences."""
     from PySide6.QtWidgets import QFileDialog
 
-    from primut.core.variant_sequence import apply_mutations_to_protein, wt_protein
+    from primut.core.variant_sequence import apply_mutations_to_protein, variant_base_protein
 
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N")])
     db = app_instance._page("DatabankPage")
@@ -1720,7 +1723,7 @@ def test_databank_view_export_protein_and_dna_fasta(app_instance, qapp, template
     db._export_view()
     qapp.processEvents()
     table = int(app_instance.config_manager.get_config().translation_table)
-    expected_protein = apply_mutations_to_protein(wt_protein(template_dna, table=table), "K2N")
+    expected_protein = apply_mutations_to_protein(variant_base_protein(template_dna, table=table), "K2N")
     from primut.io.fasta import read_fasta
 
     records = read_fasta(protein_out)
@@ -1876,7 +1879,7 @@ def _sample_protocol():
         title="PDF Export Test",
         variant_prefix="7ABC-",
         final_variants=[Variant("7ABC-01", ["K2N"])],
-        rounds=[ProtocolRound(1, [ProtocolStep("7ABC-01", "WT", ["K2N"])])],
+        rounds=[ProtocolRound(1, [ProtocolStep("7ABC-01", "Variant base", ["K2N"])])],
         all_variants=[Variant("7ABC-01", ["K2N"])],
     )
 
@@ -2177,7 +2180,7 @@ def test_plasmid_page_registered(app_instance) -> None:
 
 def test_plasmid_page_insertion_stores_construct(app_instance, qapp) -> None:
     """Selecting a position and inserting the gene stores a plasmid construct."""
-    from primut.io import wt_io
+    from primut.io import variant_base_io
     from primut.io.db import ROLE_PLASMID
 
     page = app_instance._page("PlasmidPage")
@@ -2202,7 +2205,7 @@ def test_plasmid_page_insertion_stores_construct(app_instance, qapp) -> None:
     qapp.processEvents()
 
     assert page._construct_name  # a construct name was assigned
-    seq = wt_io.get_wt_sequence(app_instance.engine, page._construct_name)
+    seq = variant_base_io.get_variant_base_sequence(app_instance.engine, page._construct_name)
     assert seq is not None
     assert seq.role == ROLE_PLASMID
     assert seq.description.startswith("Full-length plasmid")
@@ -2210,7 +2213,7 @@ def test_plasmid_page_insertion_stores_construct(app_instance, qapp) -> None:
     expected = _test_plasmid().sequence[:50] + gene + _test_plasmid().sequence[50:]
     assert seq.dna == expected
     # It is listed as a plasmid construct.
-    assert page._construct_name in [c.name for c in wt_io.list_plasmid_constructs(app_instance.engine)]
+    assert page._construct_name in [c.name for c in variant_base_io.list_plasmid_constructs(app_instance.engine)]
     # Result mode is shown with the gene arc + DNA + protein.
     assert page._map.inserted_gene() is not None
     assert page._result_frame.isVisibleTo(page) or page._result_frame.isVisible()
@@ -2250,16 +2253,16 @@ def test_databank_double_click_opens_plasmid(app_instance, qapp) -> None:
     """Double-clicking a plasmid-construct row opens the full-screen PlasmidPage."""
     from primut.gui.pages.databank_page import DatabankPage
     from primut.gui.pages.plasmid_page import PlasmidPage
-    from primut.io import wt_io
+    from primut.io import variant_base_io
 
     db = app_instance._page("DatabankPage")
     assert isinstance(db, DatabankPage)
     # Store a plasmid construct directly.
-    wt_io.add_plasmid_construct(
+    variant_base_io.add_plasmid_construct(
         app_instance.engine,
         "pDB_g1_pos11",
         "ATGGGGAATAG",
-        description="Full-length plasmid pDB including the WT gene g1",
+        description="Full-length plasmid pDB including the Variant base gene g1",
         plasmid_meta='{"insertion_position": 10, "gene_length": 9, "gene_name": "g1", "is_circular": true}',
     )
     # Double-clicking the construct's label opens the PlasmidPage.
@@ -2382,7 +2385,7 @@ def test_plasmid_page_selected_gene_survives_refresh(app_instance, qapp) -> None
     """A gene selected from the plasmid is not clobbered by _refresh_gene."""
     page = app_instance._page("PlasmidPage")
     assert page is not None
-    # Put a different WT on the Input page (would clobber a non-selected gene).
+    # Put a different Variant base on the Input page (would clobber a non-selected gene).
     app_instance._page("InputPage")._last_dna = "ATGAAAGCTTTTAG"
     page._enter_selection_mode(_test_plasmid_with_gene())
     qapp.processEvents()

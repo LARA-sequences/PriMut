@@ -1,6 +1,6 @@
 # PriMut — Software Specification
 
-**PriMut** (Primer + Mutagenesis) is an open-source, Python-based desktop application for planning **Site-Directed Mutagenesis (SDM)** experiments in the context of **machine-learning-guided protein engineering** and combinatorial mutagenesis campaigns. It designs primers from a wild-type DNA sequence and a set of amino-acid mutations, plans a stepwise mutagenesis protocol that reuses intermediate variants to minimise the total number of reactions, and produces printable protocols, primer lists, and barcode label sheets.
+**PriMut** (Primer + Mutagenesis) is an open-source, Python-based desktop application for planning **Site-Directed Mutagenesis (SDM)** experiments in the context of **machine-learning-guided protein engineering** and combinatorial mutagenesis campaigns. It designs primers from a variant base DNA sequence and a set of amino-acid mutations, plans a stepwise mutagenesis protocol that reuses intermediate variants to minimise the total number of reactions, and produces printable protocols, primer lists, and barcode label sheets.
 
 PriMut addresses a practical gap in the protein-engineering workflow: while several tools exist for individual primer design (SDM-Assist, HTP-OligoDesigner, Golden Mutagenesis, Mutation Maker), none provides support for the broader planning workflow of a multi-variant mutagenesis project — build-order optimisation, reuse of existing variants as templates, and tracking of which constructs have already been generated.
 
@@ -15,7 +15,7 @@ PriMut addresses a practical gap in the protein-engineering workflow: while seve
 
 | Capability | Implemented in |
 |---|---|
-| **SDM primer design** — turn a WT DNA sequence + mutation list into forward/reverse primers with balanced Tm (~68 °C), optimal overlap, GC checks; supports 1 or 2 primer pairs per reaction; user-defined codon specification | [`PrimerGenerator`] |
+| **SDM primer design** — turn a Variant base DNA sequence + mutation list into forward/reverse primers with balanced Tm (~68 °C), optimal overlap, GC checks; supports 1 or 2 primer pairs per reaction; user-defined codon specification | [`PrimerGenerator`] |
 | **Stepwise protocol planning (build-order optimisation)** — greedy search identifies shared intermediate constructs across target variants, reuses databank variants as starting templates, minimises total mutagenesis reactions | [`MutagenesisProtocol`]|
 | **Correction workflow (partially-failed mutagenesis)** — when sequencing of a constructed variant detects a **missing mutation**, re-iterate on the obtained product: record the mutations that sequencing actually confirmed and generate a new pathway that starts from the obtained product and introduces only the **missing** mutations. The pathway is saved as a recallable workflow so the iteration can be repeated. | [`plan_correction`], [`CorrectionDialog`] |
 | **Gene assembly primer design** — design primers for PCR assembly | [https://academic.oup.com/nar/article-abstract/42/W1/W395/2435296 and https://spj.science.org/doi/abs/10.1016/j.csbj.2023.09.013] |
@@ -27,7 +27,7 @@ PriMut addresses a practical gap in the protein-engineering workflow: while seve
 | **Herma 10900 barcode labels** | [`LabelPrintingSystem`] |
 | **Persistent variant databank** + undo, GUI-browsable, editable, deletable; supports cross-project reuse of variants | [`ConfigManager`], [`primer_io`] |
 | **Colony-based mutagenesis protocol** — alternative protocol using bacterial colonies directly as PCR template, eliminating overnight culture + plasmid isolation (saves one working day per round) | [`MutagenesisProtocol`] |
-| **Template validation** — sequence length mod-3 check, start/stop codon position verification, mutation-vs-WT residue matching, first-codon confirmation | [`primer_core.py`]|
+| **Template validation** — sequence length mod-3 check, start/stop codon position verification, mutation-vs-Variant base residue matching, first-codon confirmation | [`primer_core.py`]|
 | **Primer export** — sequences, Tm, GC content, length exported as CSV/JSON; copyable from GUI | [`primer_io`] |
 
 ### Key design parameters ([`PrimerGenerator`])
@@ -58,11 +58,11 @@ Before primer design begins, the software performs the following checks:
 - Sequence length is a multiple of **3**
 - **Start codon** (ATG) present at the expected position
 - **Stop codon** present at the expected position (end of CDS)
-- Each specified mutation **matches the wild-type residue** encoded at that position
+- Each specified mutation **matches the variant base residue** encoded at that position
 - User confirms whether the **first codon** of the CDS is correct
 
 ### 2.3 Template storage
-For convenience, template sequences can be **stored inside PriMut** and re-called or deleted at any time. When a template is retrieved from **PDB** or **UniProt** (or typed in by the user), the source identifiers are captured as **provenance**: a PDB code (e.g. `4HHB`) and/or a UniProt accession (e.g. `P68871`). Both are persisted with the stored wild-type sequence (`WildtypeSequence.pdb_code` / `WildtypeSequence.uniprot_accession`) and with every saved workflow run (§5), so any recalled sequence or workflow records where its template came from.
+For convenience, template sequences can be **stored inside PriMut** and re-called or deleted at any time. When a template is retrieved from **PDB** or **UniProt** (or typed in by the user), the source identifiers are captured as **provenance**: a PDB code (e.g. `4HHB`) and/or a UniProt accession (e.g. `P68871`). Both are persisted with the stored variant base sequence (`VariantBaseSequence.pdb_code` / `VariantBaseSequence.uniprot_accession`) and with every saved workflow run (§5), so any recalled sequence or workflow records where its template came from.
 
 ### 2.4 Reaction mode
 - **Default:** one primer pair per mutagenesis reaction
@@ -104,7 +104,7 @@ Forward and reverse extensions are added **one base at a time** until both prime
 - Minimum primer length: **30 nt**
 
 ### 3.4 Multi-step builds
-When a variant requires multiple sequential primer sets, each subsequent primer is designed on the **already-mutated sequence** from the previous step (not the wild-type), ensuring no reverse mutation occurs throughout multi-step builds. Melting temperatures are calculated using the **nearest-neighbour method** via `primer3-py`.
+When a variant requires multiple sequential primer sets, each subsequent primer is designed on the **already-mutated sequence** from the previous step (not the variant base), ensuring no reverse mutation occurs throughout multi-step builds. Melting temperatures are calculated using the **nearest-neighbour method** via `primer3-py`.
 
 ---
 
@@ -127,7 +127,7 @@ PriMut is **not** a from-scratch bioinformatics tool. It reuses well-established
 | **`biopython`** (≥ 1.84) | DNA↔protein translation, reverse complement, GC content, FASTA I/O, and pairwise **Needleman–Wunsch** alignment for mutation extraction | The de-facto standard for Python bioinformatics. `Bio.Seq`/`Bio.SeqRecord`, `Bio.Align.PairwiseAligner`, and `Bio.Restriction` are mature, extensively tested, and well documented. Pre-compiled wheels ship since 1.70. | Pure-Python + optional Cython-accelerated alignment. Wheels for cp310–cp315 on Linux/macOS/Windows. |
 | **`primer3-py`** (≥ 2.0) | Tm (nearest-neighbour), hairpin, GC, and primer design engine | The Python binding to the Primer3 C library. ~1000× faster than subprocess wrappers; `calc_tm` runs in ~5 µs. | C extension; manylinux / macOS / Windows wheels. |
 | **`pydantic`** (≥ 2.5, v2) | Validated dataclasses for `PrimerSet`, `SLiCEPrimer`, `Protocol`, `Variant`, `ProtocolStep`, `ExportResult`, and all I/O structures | Pydantic v2 (Rust `pydantic-core` backend) is fast, type-safe, and produces JSON Schema / `model_dump()` / `model_validate_json()` for free. `pydantic.dataclasses.dataclass` keeps the `dataclass` ergonomics while adding validation. | Rust core; wheels for all platforms. |
-| **`SQLModel`** (≥ 0.0.21) | ORM for the variant databank + wildtype sequence store (SQLite) | SQLModel is a thin layer over **Pydantic** + **SQLAlchemy** from the FastAPI team: a single class is simultaneously a table schema, a SQLAlchemy model, and a Pydantic model — no code duplication, full type safety, and the same validated-model ergonomics used elsewhere in PriMut. | Pure-Python `py3-none-any` wheel (bundles Pydantic + SQLAlchemy); pulls in the `sqlite3` stdlib for the DB backend. |
+| **`SQLModel`** (≥ 0.0.21) | ORM for the variant databank + variant base sequence store (SQLite) | SQLModel is a thin layer over **Pydantic** + **SQLAlchemy** from the FastAPI team: a single class is simultaneously a table schema, a SQLAlchemy model, and a Pydantic model — no code duplication, full type safety, and the same validated-model ergonomics used elsewhere in PriMut. | Pure-Python `py3-none-any` wheel (bundles Pydantic + SQLAlchemy); pulls in the `sqlite3` stdlib for the DB backend. |
 | **`PySide6`** (≥ 6.6) | GUI (desktop application) | The official Qt for Python bindings. Modern, themable, cross-platform (Windows/macOS/Linux) event-driven UI with native SVG rendering and `QThread` background workers. | Platform-specific wheel. |
 
 ### 3A.3 Where each package is used
@@ -143,7 +143,7 @@ PriMut is **not** a from-scratch bioinformatics tool. It reuses well-established
 | `protocol_model.py` | `pydantic` | `Protocol`, `Variant`, `ProtocolStep`, `ProtocolRound`, `ExistingVariant` as `pydantic` dataclasses |
 | `core/primer_design.py` | `pydantic` | `PrimerSet` as a `pydantic` dataclass (validated + JSON-serialisable) |
 | `core/slice_design.py` | `pydantic` | `SLiCEFragment`, `SLiCEPrimer` as `pydantic` dataclasses |
-| `io/*.py` | `pydantic` + `biopython` + `SQLModel` | `model_validate_json` / `model_dump_json` for primer JSON; `SeqIO` for FASTA; `SQLModel` ORM (over SQLite) for the variant databank + WT store |
+| `io/*.py` | `pydantic` + `biopython` + `SQLModel` | `model_validate_json` / `model_dump_json` for primer JSON; `SeqIO` for FASTA; `SQLModel` ORM (over SQLite) for the variant databank + Variant base store |
 | `labels.py` | (pure stdlib) | Herma 10900 barcode PDF (same pure-stdlib PDF writer as the protocol) |
 | `gui/*` | `PySide6` (Qt 6) | All GUI pages and dialogs |
 
@@ -163,11 +163,11 @@ The legacy build hard-coded PyInstaller data and binary collection, which is fra
 A key feature of PriMut is determining an efficient **sequential build order** across a set of target variants:
 
 1. **Shared-mutation identification** — the software identifies mutations common to multiple target variants
-2. **Greedy search for intermediate constructs** — intermediate variants that can serve as templates for multiple downstream variants are identified, reducing total reactions compared to generating each variant independently from the wild-type
+2. **Greedy search for intermediate constructs** — intermediate variants that can serve as templates for multiple downstream variants are identified, reducing total reactions compared to generating each variant independently from the variant base
 3. **Databank reuse** — variants already present in the local database are detected and either:
    - **Excluded** from planning (if they match a final target, eliminating re-synthesis), or
    - **Offered as starting templates** (if they are a subset of a target's mutations, reducing steps)
-4. **Default template** — when no existing database variant is a suitable starting point, the wild-type sequence is used
+4. **Default template** — when no existing database variant is a suitable starting point, the variant base sequence is used
 
 ### 4.1 Example
 For a 20-variant combinatorial library (10 positions × 4 mutations each), a naive sequential workflow requires **80 reactions**. PriMut's optimisation reduces this to **46 reactions** by identifying shared intermediates and organising builds into 4 sequential rounds (4 → 8 → 12 → 20 constructs).
@@ -199,15 +199,15 @@ class _RecordBase(SQLModel):
     modified_at: datetime | None = None
 
 class Variant(_RecordBase, SQLModel, table=True):
-    """One constructed mutant in the databank (derived from a wild-type)."""
+    """One constructed mutant in the databank (derived from a variant base)."""
     label: str = Field(unique=True, index=True)      # e.g. "3FCR-4M-001"
     mutations: str = Field(default="", index=True)    # comma-separated, e.g. "N123G, P18A"
     dna: str | None = None                            # resulting DNA sequence (optional)
-    wt_label: str | None = None                       # -> WildtypeSequence.name
+    variant_base_label: str | None = None             # -> VariantBaseSequence.name
     project: str | None = Field(default=None, index=True)  # project name (New Project)
 
-class WildtypeSequence(_RecordBase, SQLModel, table=True):
-    """A stored wild-type (template) DNA sequence — the reference frame."""
+class VariantBaseSequence(_RecordBase, SQLModel, table=True):
+    """A stored variant base (template) DNA sequence — the reference frame."""
     name: str = Field(unique=True, index=True)        # e.g. "3FCR_WT"
     dna: str
     protein: str | None = None                        # translated protein (optional)
@@ -217,7 +217,7 @@ class WildtypeSequence(_RecordBase, SQLModel, table=True):
 class Workflow(_RecordBase, SQLModel, table=True):
     """A saved, recallable run of the complete workflow (inputs + result)."""
     name: str = Field(unique=True, index=True)        # e.g. "3FCR 20250921-140322"
-    dna: str                                          # wild-type DNA used
+    dna: str                                          # variant base DNA used
     protein: str | None = None                        # translated protein (best effort)
     pdb_code: str | None = None                       # provenance: PDB code
     uniprot_accession: str | None = None              # provenance: UniProt accession
@@ -235,13 +235,13 @@ SQLModel.metadata.create_all(engine)
 
 Tables, columns, indexes, and uniqueness constraints are all derived from the class definitions — no hand-written DDL.
 
-**Schema migration for pre-existing databases.** SQLite's `create_all` creates missing tables but never adds columns to existing ones, so PriMut applies a lightweight forward migration on startup: for every table that has gained columns since an earlier version, `PRAGMA table_info` is compared against the model and any missing column is added with `ALTER TABLE … ADD COLUMN` (inside a transaction). Current migration set: `wildtypesequence.pdb_code`, `wildtypesequence.uniprot_accession`, and `variant.project` (the `workflow` table is simply created by `create_all`).
+**Schema migration for pre-existing databases.** SQLite's `create_all` creates missing tables but never adds columns to existing ones, so PriMut applies a lightweight forward migration on startup: for every table that has gained columns since an earlier version, `PRAGMA table_info` is compared against the model and any missing column is added with `ALTER TABLE … ADD COLUMN` (inside a transaction). Current migration set: `variantbasesequence.pdb_code`, `variantbasesequence.uniprot_accession`, and `variant.project` (the `workflow` table is simply created by `create_all`).
 
 **Database location.** The database file is `~/.primut/primut.db` by default. The path can be overridden with the **`PRIMUT_DB_PATH`** environment variable (used by the test-suite and for portable installs).
 
 **Saved workflows.** Every "Run Complete Workflow" from the GUI is persisted as a `Workflow` row (upserted by name, auto-named `<prefix> <YYYYmmdd-HHMMSS>` and uniquified). The row stores the complete input state — sequence, its PDB/UniProt provenance, target mutations, prefix, max-mutations-per-step, and protocol mode — plus the generated result as `protocol_json` (a `Protocol` JSON round-trip) and `html` (the rendered self-contained document). A saved workflow can be **recalled** at any time: its inputs are restored on the New Project page and its stored protocol is re-shown on the Protocol Results page without re-running the design.
 
-> **Two models, deliberately.** A `WildtypeSequence` (the *template* / reference frame) and a `Variant` (a *constructed mutant* built from a template) are different entities, linked by `Variant.wt_label → WildtypeSequence.name`. They are **not** merged into a single table with a `kind` discriminator: that would require NULL `mutations` on every wild-type row, NULL `protein` on most variants, and would turn the template→variant reference into a same-table self-join. The shared `_RecordBase` keeps the common fields DRY.
+> **Two models, deliberately.** A `VariantBaseSequence` (the *template* / reference frame) and a `Variant` (a *constructed mutant* built from a template) are different entities, linked by `Variant.variant_base_label → VariantBaseSequence.name`. They are **not** merged into a single table with a `kind` discriminator: that would require NULL `mutations` on every variant base row, NULL `protein` on most variants, and would turn the template→variant reference into a same-table self-join. The shared `_RecordBase` keeps the common fields DRY.
 
 ### 5.1 Cross-project reuse
 At the start of a new project, PriMut queries the database to identify existing variants matching the new targets — either as final variants (no re-synthesis needed) or as intermediate templates (reducing steps). This supports the iterative nature of machine-learning-guided engineering campaigns where successive prediction rounds target overlapping mutation sets.
@@ -249,9 +249,9 @@ At the start of a new project, PriMut queries the database to identify existing 
 ### 5.2 GUI management
 The **Variant Databank** page is organised around **projects** (the `variant.project` name entered on the New Project page). It **first lists all available projects** with their variant counts; variants with no project are grouped under an *(unassigned)* entry.
 
-- **Selecting a project** opens a high-performance **sequence alignment** of that project's variants: one row per variant (labelled), one column per residue, each cell coloured by a configurable scheme (§5A.4). All variants share the same wild-type, so they are aligned column-for-column (each variant's sequence is the WT sequence with its mutations applied).
-- **Full gene, DNA/Protein toggle.** By default the alignment shows each variant's full **protein** translation. A **DNA/Protein** button (next to *Clear selection*) toggles the alignment to the full **DNA (nucleotide) sequence** of each variant — the WT template with its codons changed — so the entire gene is visible. The toggle is disabled when no DNA is stored for the project.
-- **Mutation frames.** Every column where the variants disagree with the common WT backbone (i.e. a mutation site) is drawn with a **red frame** around each of its cells, so the mutated positions are obvious at a glance and independent of the colour scheme.
+- **Selecting a project** opens a high-performance **sequence alignment** of that project's variants: one row per variant (labelled), one column per residue, each cell coloured by a configurable scheme (§5A.4). All variants share the same variant base, so they are aligned column-for-column (each variant's sequence is the Variant base sequence with its mutations applied).
+- **Full gene, DNA/Protein toggle.** By default the alignment shows each variant's full **protein** translation. A **DNA/Protein** button (next to *Clear selection*) toggles the alignment to the full **DNA (nucleotide) sequence** of each variant — the Variant base template with its codons changed — so the entire gene is visible. The toggle is disabled when no DNA is stored for the project.
+- **Mutation frames.** Every column where the variants disagree with the common Variant base backbone (i.e. a mutation site) is drawn with a **red frame** around each of its cells, so the mutated positions are obvious at a glance and independent of the colour scheme.
 - **Residue tooltip.** Hovering a cell shows the residue, its 1-based position, and — in protein mode — the **DNA codon** that encodes it (e.g. `N  (position 12)  ·  codon AAG`).
 - **Column selection:** clicking a column **adds** it to the selection (the selected column and all previously selected ones stay highlighted, and re-clicking one removes it); Ctrl/⌘-click toggles a single column and Shift-click selects a range. The unselected columns are de-emphasised — they keep their letter and shape but lose most of their hue (a semi-transparent neutral wash), so the selection stands out. A **Clear selection** button restores the fully coloured view, and a **← All projects** button returns to the project list.
 - **Performance:** the coloured grid is rendered once into a Qt `QPixmap` cache; scrolling and redrawing are a single blit, and a selection change only repaints the (cheap) fade/highlight overlay. This keeps large alignments (many variants × long sequences) responsive on Qt 6.
@@ -264,10 +264,10 @@ Since SQLModel/SQLite transactions are not suitable for a multi-step undo histor
 Site-directed mutagenesis does not always succeed for every target mutation: sequencing of a constructed variant can reveal that one or more mutations are **missing**. PriMut supports re-iterating on such a product through a **correction workflow**:
 
 1. **Record the obtained mutations.** In the Variant Databank, select the failed variant and choose **Correct mutations**. A dialog shows the variant's *intended* mutations and a box (pre-filled with the intended set) for the mutations that **sequencing actually confirmed** (the *obtained* set). The *missing* mutations — `intended − obtained` — are computed live.
-2. **Generate the correction pathway.** The pathway starts from the **obtained product** (the WT template with the obtained mutations applied — the sequence that is physically present) and designs a new generation pathway that introduces **only the missing mutations**. The primers are designed against the obtained product (so they anneal to the sequence in the tube), and the build-order planner reuses the obtained variant as the starting template, yielding a minimal `obtained → intended` protocol.
-3. **Save & re-iterate.** The pathway is saved as a **recallable workflow** (named `<variant> correction <timestamp>`) carrying the obtained template, the missing mutations, and the protocol. The corrected constructs (e.g. `<variant>-fix-01`) are also **stored in the variant databank** in the same project, carrying the full intended mutation set and the WT DNA. This is what makes the workflow *re-iteratable*: if the corrected product is sequenced again and further mutations are still missing, the user selects the corrected construct in the databank and corrects it again, iterating until the product carries the full intended set.
+2. **Generate the correction pathway.** The pathway starts from the **obtained product** (the Variant base template with the obtained mutations applied — the sequence that is physically present) and designs a new generation pathway that introduces **only the missing mutations**. The primers are designed against the obtained product (so they anneal to the sequence in the tube), and the build-order planner reuses the obtained variant as the starting template, yielding a minimal `obtained → intended` protocol.
+3. **Save & re-iterate.** The pathway is saved as a **recallable workflow** (named `<variant> correction <timestamp>`) carrying the obtained template, the missing mutations, and the protocol. The corrected constructs (e.g. `<variant>-fix-01`) are also **stored in the variant databank** in the same project, carrying the full intended mutation set and the Variant base DNA. This is what makes the workflow *re-iteratable*: if the corrected product is sequenced again and further mutations are still missing, the user selects the corrected construct in the databank and corrects it again, iterating until the product carries the full intended set.
 
-The DNA sequence is the single source of truth throughout: the obtained product's DNA is built from the WT template plus the obtained mutations, and all primers are nucleotide sequences. Amino-acid coordinates are used only to identify which mutations are missing.
+The DNA sequence is the single source of truth throughout: the obtained product's DNA is built from the Variant base template plus the obtained mutations, and all primers are nucleotide sequences. Amino-acid coordinates are used only to identify which mutations are missing.
 
 ---
 
@@ -298,8 +298,8 @@ Before the window is created, PriMut runs a **pre-flight display probe** (`primu
 
 - A welcome heading and a short overview of the workflow (design primers → plan a mutation build order → export a printable protocol).
 - **Graphical visualisations of the design and assembly strategies**, drawn as inline SVG diagrams in a consistent, publication-inspired molecular-biology style (inspired by Wikipedia / NEB and the SLiCE and Gibson assembly literature):
-  - *Primer design* — a double-stranded WT template with Watson–Crick base-pair rungs (A–T, G–C) and 5′/3′ direction labels, with a forward and a reverse primer whose 5′ ends introduce the mutation and whose 3′ ends extend across the site (Kunkel-style overlap-extension SDM).
-  - *Build order* — a directed acyclic graph (DAG): the WT start is extended into a shared intermediate (dashed = built once, reused), which is then extended into the final targets; each edge is labelled with the mutation(s) added in that reaction.
+  - *Primer design* — a double-stranded Variant base template with Watson–Crick base-pair rungs (A–T, G–C) and 5′/3′ direction labels, with a forward and a reverse primer whose 5′ ends introduce the mutation and whose 3′ ends extend across the site (Kunkel-style overlap-extension SDM).
+  - *Build order* — a directed acyclic graph (DAG): the Variant base start is extended into a shared intermediate (dashed = built once, reused), which is then extended into the final targets; each edge is labelled with the mutation(s) added in that reaction.
   - *SLiCE / Gibson assembly* — the actual ligation operation: two fragments with complementary overlapping ends that anneal and are ligated into a continuous product, plus a circular (plasmid) ring assembly.
 
   The diagrams are generated by a pure, GUI-free SVG module and always pair a shape, a line style, and a text label — never colour alone — so they remain legible under the colourblind-safe palettes and readable by a molecular-biology student.
@@ -439,7 +439,7 @@ but do not try to reuse them directly (very important !!!) — they are **not ma
 ### Output files (selectable in the GUI)
 - `mutagenesis_protocol.html` (primary), `mutagenesis_protocol.pdf`, `protocol_data.json`
 - `primer_sets.json` (primer sets of the last run; written by both the GUI run and the CLI, and the source of the GUI's Primer page), `primer_list.{csv,txt,json}`, `primer_temp.csv` (editable temp), `slice_primers.csv`
-- `primut.db` (SQLite database: variant databank + wildtype sequences + saved workflows)
+- `primut.db` (SQLite database: variant databank + variant base sequences + saved workflows)
 - Herma 10900 label PDF
 
 ---

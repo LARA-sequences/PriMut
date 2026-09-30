@@ -33,7 +33,7 @@ def _make_template(flank: str = "AGCTAGCTAGCTAGCTAGCTAGCTAGCTAG") -> str:
 
 @pytest.fixture(scope="session")
 def template_dna() -> str:
-    """A valid WT template sequence (30 bp flanks + CDS + stop)."""
+    """A valid Variant base template sequence (30 bp flanks + CDS + stop)."""
     return _make_template()
 
 
@@ -56,5 +56,5 @@ def codon_at(template: str, position: int, flank_size: int = 30) -> str:
 
 
 def aa_at(template: str, position: int, flank_size: int = 30) -> str:
-    """Return the wild-type amino acid at a 1-based coding position."""
+    """Return the variant base amino acid at a 1-based coding position."""
     return GENETIC_CODE.get(codon_at(template, position, flank_size), "X")

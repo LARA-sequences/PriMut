@@ -1,4 +1,4 @@
-"""Wildtype Protein page: display the WT protein sequence (Qt)."""
+"""Variant base Protein page: display the Variant base protein sequence (Qt)."""
 
 from __future__ import annotations
 
@@ -13,12 +13,12 @@ if TYPE_CHECKING:
     from primut.gui.app import MutagenesisApp
 
 
-class WtProteinPage(ScrollableFrame):
-    """Display the wild-type protein sequence with format controls."""
+class VariantBaseProteinPage(ScrollableFrame):
+    """Display the variant base protein sequence with format controls."""
 
     def __init__(self, parent: QWidget, app: MutagenesisApp) -> None:
         """
-        Create the WT protein page.
+        Create the Variant base protein page.
 
         :param parent: the parent container (unused; kept for API symmetry).
         :param app: the main application.
@@ -29,7 +29,7 @@ class WtProteinPage(ScrollableFrame):
         layout = self.layout()
         palette = app.active_palette
 
-        heading = QLabel("Wildtype Protein")
+        heading = QLabel("Variant base Protein")
         heading.setProperty("role", "heading")
         heading.setStyleSheet(f"color: {palette.fg};")
         layout.addWidget(heading, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -54,13 +54,13 @@ class WtProteinPage(ScrollableFrame):
         self._info_label.setStyleSheet(f"color: {palette.fg_secondary};")
         layout.addWidget(self._info_label, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        self._display = PlaceholderTextEdit(placeholder="No WT DNA sequence loaded.")
+        self._display = PlaceholderTextEdit(placeholder="No Variant base DNA sequence loaded.")
         layout.addWidget(self._display)
 
         self._refresh()
 
-    def _get_wt_dna(self) -> str:
-        """Return the WT DNA sequence (from the input page if available)."""
+    def _get_variant_base_dna(self) -> str:
+        """Return the Variant base DNA sequence (from the input page if available)."""
         input_page = self._app._page("InputPage")
         dna_box = getattr(input_page, "_dna_box", None)
         if dna_box is not None:
@@ -68,12 +68,12 @@ class WtProteinPage(ScrollableFrame):
         return ""
 
     def _refresh(self) -> None:
-        """Translate the WT DNA and display the protein."""
+        """Translate the Variant base DNA and display the protein."""
         from primut.core.sequence import AMINO_ACID_MAP, translate_dna_to_protein
 
-        dna = self._get_wt_dna()
+        dna = self._get_variant_base_dna()
         if not dna:
-            self._display.set_content("No WT DNA sequence loaded (set it on the New Project page).")
+            self._display.set_content("No Variant base DNA sequence loaded (set it on the New Project page).")
             self._info_label.setText("")
             return
         protein = translate_dna_to_protein(dna)
@@ -83,7 +83,7 @@ class WtProteinPage(ScrollableFrame):
         elif fmt == "Both":
             display = " ".join(f"{aa} ({AMINO_ACID_MAP.get(aa, 'X')})" for aa in protein)
         elif fmt == "FASTA":
-            display = ">wt_protein\n" + _wrap(protein, 80)
+            display = ">variant_base_protein\n" + _wrap(protein, 80)
         else:
             display = _wrap(protein, 80)
         self._display.set_content(display)

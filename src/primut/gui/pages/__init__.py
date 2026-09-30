@@ -16,7 +16,7 @@ from primut.gui.pages.plasmid_page import PlasmidPage
 from primut.gui.pages.primer_page import PrimerPage
 from primut.gui.pages.protocol_page import ProtocolPage
 from primut.gui.pages.settings_page import SettingsPage
-from primut.gui.pages.wt_protein_page import WtProteinPage
+from primut.gui.pages.variant_base_protein_page import VariantBaseProteinPage
 
 __all__ = [
     "DatabankPage",
@@ -26,5 +26,5 @@ __all__ = [
     "PrimerPage",
     "ProtocolPage",
     "SettingsPage",
-    "WtProteinPage",
+    "VariantBaseProteinPage",
 ]

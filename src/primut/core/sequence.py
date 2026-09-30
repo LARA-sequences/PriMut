@@ -213,7 +213,7 @@ def sanitize_sequence(raw: str, alphabet: str = "ACGTU") -> str:
 
     This is the defensive boundary that prevents the app from crashing when a
     user pastes a plain nucleotide sequence that contains a FASTA header line
-    (e.g. ``>wt``), whitespace, or newlines.
+    (e.g. ``>variant_base``), whitespace, or newlines.
 
     :param raw: the raw text (may include a FASTA header, whitespace, newlines).
     :param alphabet: the allowed characters (upper-case), e.g. ``"ACGT"`` or
@@ -252,7 +252,7 @@ def detect_sequence_type(raw: str) -> str:
     Classify a raw sequence as ``"protein"``, ``"nucleotide"``, or ``"unknown"``.
 
     FASTA header lines (starting with ``>``) are ignored so that a header like
-    ``>wt`` cannot pollute the decision (its letters would otherwise look like
+    ``>variant_base`` cannot pollute the decision (its letters would otherwise look like
     protein residues).
 
     The decision is unambiguous in the common cases:

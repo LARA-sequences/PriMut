@@ -73,7 +73,7 @@ def launch_gui() -> int:
 
 def _load_template(template: str) -> str:
     """
-    Load a WT DNA sequence from a FASTA file or a raw sequence string.
+    Load a Variant base DNA sequence from a FASTA file or a raw sequence string.
 
     :param template: a path to a FASTA file, or a raw DNA sequence.
     :return: the DNA sequence.
@@ -218,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
 
     p_primer = subparsers.add_parser("primer", help="Design SDM primers")
-    p_primer.add_argument("--template", required=True, help="WT DNA sequence or FASTA file")
+    p_primer.add_argument("--template", required=True, help="Variant base DNA sequence or FASTA file")
     p_primer.add_argument("--mutations", required=True, help="Mutation list (e.g. 'N123G,P18A')")
     p_primer.add_argument("--output-dir", default=".", help="Output directory")
     p_primer.add_argument("--prefix", default="", help="Label prefix for output file names (e.g. a PDB code)")
@@ -226,7 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_primer.set_defaults(func=_cmd_primer)
 
     p_proto = subparsers.add_parser("protocol", help="Plan a mutagenesis protocol")
-    p_proto.add_argument("--template", required=True, help="WT DNA sequence or FASTA file")
+    p_proto.add_argument("--template", required=True, help="Variant base DNA sequence or FASTA file")
     p_proto.add_argument("--variants", required=True, help="Variant file (one variant per line)")
     p_proto.add_argument("--prefix", required=True, help="Variant label prefix")
     p_proto.add_argument("--output-dir", default=".", help="Output directory")

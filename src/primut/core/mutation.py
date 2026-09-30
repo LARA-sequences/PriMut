@@ -84,19 +84,21 @@ def variant_key(mutations: list[str]) -> str:
     return ",".join(normalize_mutations(mutations))
 
 
-def validate_mutation(mut: Mutation, wt_aa: str) -> None:
+def validate_mutation(mut: Mutation, variant_base_aa: str) -> None:
     """
-    Verify that a mutation's original residue matches the wild-type residue.
+    Verify that a mutation's original residue matches the variant base residue.
 
     :param mut: the parsed mutation tuple.
-    :param wt_aa: the wild-type amino-acid at the mutation position.
-    :raises ValueError: if the mutation's original residue differs from ``wt_aa``.
+    :param variant_base_aa: the variant base amino-acid at the mutation position.
+    :raises ValueError: if the mutation's original residue differs from ``variant_base_aa``.
     """
     original, position, _new = mut
-    if wt_aa != original:
-        raise ValueError(
-            f"Mutation {mutation_to_string(mut)} does not match WT residue {wt_aa!r} at position {position}"
+    if variant_base_aa != original:
+        message = (
+            f"Mutation {mutation_to_string(mut)} does not match variant base "
+            f"residue {variant_base_aa!r} at position {position}"
         )
+        raise ValueError(message)
 
 
 def merge_close_mutations(mutations: list[Mutation], max_distance_nt: int = 21) -> list[list[Mutation]]:
@@ -144,21 +146,21 @@ def _create_mutated_sequence(dna_sequence: str, mutations: list[Mutation], flank
     return "".join(mutated)
 
 
-def count_nt_changes(wt_seq: str, mutations: list[Mutation], flank_size_codons: int = 0) -> int:
+def count_nt_changes(variant_base_seq: str, mutations: list[Mutation], flank_size_codons: int = 0) -> int:
     """
-    Count the nucleotide changes introduced by ``mutations`` relative to ``wt_seq``.
+    Count the nucleotide changes introduced by ``mutations`` relative to ``variant_base_seq``.
 
-    :param wt_seq: the (un-mutated) template sequence.
+    :param variant_base_seq: the (un-mutated) template sequence.
     :param mutations: parsed mutations.
-    :param flank_size_codons: codon offset of the CDS start within ``wt_seq``.
+    :param flank_size_codons: codon offset of the CDS start within ``variant_base_seq``.
     :return: the number of differing nucleotides.
     """
-    mutated = _create_mutated_sequence(wt_seq, mutations, flank_size_codons)
-    return sum(1 for a, b in zip(wt_seq, mutated, strict=True) if a != b)
+    mutated = _create_mutated_sequence(variant_base_seq, mutations, flank_size_codons)
+    return sum(1 for a, b in zip(variant_base_seq, mutated, strict=True) if a != b)
 
 
 def split_by_max_nt_changes(
-    wt_seq: str,
+    variant_base_seq: str,
     mutation_group: list[Mutation],
     max_nt_changes: int = 6,
     flank_size_codons: int = 0,
@@ -166,10 +168,10 @@ def split_by_max_nt_changes(
     """
     Split a mutation group so that each sub-group introduces at most ``max_nt_changes``.
 
-    :param wt_seq: the (un-mutated) template sequence.
+    :param variant_base_seq: the (un-mutated) template sequence.
     :param mutation_group: parsed mutations to split.
     :param max_nt_changes: maximum allowed nucleotide changes per sub-group.
-    :param flank_size_codons: codon offset of the CDS start within ``wt_seq``.
+    :param flank_size_codons: codon offset of the CDS start within ``variant_base_seq``.
     :return: a list of sub-groups, each ≤ ``max_nt_changes`` nt changes.
     """
     sorted_muts = sorted(mutation_group, key=lambda m: m[1])
@@ -177,7 +179,7 @@ def split_by_max_nt_changes(
     current: list[Mutation] = []
     for mut in sorted_muts:
         test = [*current, mut]
-        if count_nt_changes(wt_seq, test, flank_size_codons) > max_nt_changes:
+        if count_nt_changes(variant_base_seq, test, flank_size_codons) > max_nt_changes:
             if current:
                 split_groups.append(current)
             current = [mut]

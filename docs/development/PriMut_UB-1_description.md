@@ -37,7 +37,7 @@ Previously, we reported on the application of protein language models (pLMs) and
 
 PriMut expects three inputs: a DNA template sequence, a list of target variants notated in single-letter mutation (e.g. N123G), and a user-defined label which will be used to generate unique identifier for each construct.
 
-Regarding the template, the stop codon is considered part of the sequence and flanking regions — of exactly 30 bp — upstream and downstream of the coding sequence have to be included. The software checks whether the sequence length is a multiple of three, confirms the presence of a start codon and a stop codon at the expected positions, and verifies that each specified mutation matches the wildtype residue encoded at that position. The user will also be asked whether the first codon of the coding sequence is correct.
+Regarding the template, the stop codon is considered part of the sequence and flanking regions — of exactly 30 bp — upstream and downstream of the coding sequence have to be included. The software checks whether the sequence length is a multiple of three, confirms the presence of a start codon and a stop codon at the expected positions, and verifies that each specified mutation matches the variant base residue encoded at that position. The user will also be asked whether the first codon of the coding sequence is correct.
 
 For convenience, template sequences can be stored inside PriMut and re-called or deleted anytime. If target variants are provided in a FASTA file as a protein sequence, mutations can be automatically extracted. Sequences from the FASTA file are aligned in a pairwise comparison to the selected template based on the Needleman–Wunsch algorithm [10].
 
@@ -62,25 +62,25 @@ If the 15 nt overlap cannot satisfy the flank constraints, the algorithm allows 
 
 Forward and reverse extensions are then added iteratively, one base at a time, until both primers reach the target melting temperature (Tm) with a difference of no more than 3 °C, with a maximum primer length of 45 nt and a minimum of 30 nt.
 
-When a variant requires multiple sequential primer sets, each subsequent primer is designed on the already-mutated sequence from the previous step rather than the wildtype, ensuring that no reverse mutation occurs throughout multi-step builds. Melting temperatures are calculated using the nearest-neighbour method via the [Primer3]…
+When a variant requires multiple sequential primer sets, each subsequent primer is designed on the already-mutated sequence from the previous step rather than the variant base, ensuring that no reverse mutation occurs throughout multi-step builds. Melting temperatures are calculated using the nearest-neighbour method via the [Primer3]…
 
 > **Note:** The original text at this point of the source file is cut off mid-sentence.
 
 ### Feature – Build Order Optimisation
 
-A key feature of PriMut is its ability to determine an efficient sequential build order across a set of target variants. Given a list of multi-mutation variants, the software identifies shared mutations and intermediate constructs that can serve as templates for multiple downstream variants. Thereby, the total number of mutagenesis reactions required is reduced compared to generating each variant independently from the wildtype (Fig. 1).
+A key feature of PriMut is its ability to determine an efficient sequential build order across a set of target variants. Given a list of multi-mutation variants, the software identifies shared mutations and intermediate constructs that can serve as templates for multiple downstream variants. Thereby, the total number of mutagenesis reactions required is reduced compared to generating each variant independently from the variant base (Fig. 1).
 
-Variants already present in the local database are automatically detected and excluded from the planning, or offered as starting templates where applicable, further reducing redundant work. When no existing variant in the database is a suitable starting point, the wildtype sequence serves as the default template.
+Variants already present in the local database are automatically detected and excluded from the planning, or offered as starting templates where applicable, further reducing redundant work. When no existing variant in the database is a suitable starting point, the variant base sequence serves as the default template.
 
 The resulting mutagenesis protocol is provided as a PDF file listing the targeted variants, a step-by-step protocol and all variants that will be produced in numerical order.
 
 ![Figure 1](figure1.png)
 
-**Figure 1.** Comparison of classic and optimised multi-variant mutagenesis workflows. *Left:* In the classic approach, each variant is generated independently from the wildtype, resulting in redundant mutagenesis paths and a total number of reactions equal to the number of variants multiplied by the number of mutations per variant. *Right:* In the PriMut-optimised workflow, shared intermediate constructs are identified across target variants and reused as templates, reducing the total number of reactions required. Each circle represents a distinct variant. Steps correspond to sequential mutagenesis rounds that can be performed in parallel within each round.
+**Figure 1.** Comparison of classic and optimised multi-variant mutagenesis workflows. *Left:* In the classic approach, each variant is generated independently from the variant base, resulting in redundant mutagenesis paths and a total number of reactions equal to the number of variants multiplied by the number of mutations per variant. *Right:* In the PriMut-optimised workflow, shared intermediate constructs are identified across target variants and reused as templates, reducing the total number of reactions required. Each circle represents a distinct variant. Steps correspond to sequential mutagenesis rounds that can be performed in parallel within each round.
 
 ### Feature – Variant Database
 
-All constructs generated by PriMut are stored in a local JSON-based variant database. Each entry records a unique construct identifier and its mutations relative to the wildtype.
+All constructs generated by PriMut are stored in a local JSON-based variant database. Each entry records a unique construct identifier and its mutations relative to the variant base.
 
 At the start of a new mutagenesis project, PriMut queries the database to identify existing variants matching the new targets — either as final variants, eliminating the need for re-synthesis, or as suitable intermediate templates potentially reducing the number of steps required.
 
@@ -100,7 +100,7 @@ All output files are saved to a user-defined directory specified at the start of
 
 To demonstrate the utility of PriMut, a set of 10 randomly chosen positions were used to create a combinatorial library consisting of 20 variants, each harbouring four mutations (SI Table 1). A simple sequential workflow would require 80 mutagenesis reactions, excluding mutations in close proximity that can be covered by one primer pair.
 
-By identifying shared mutations across variants and optimal intermediate constructs, PriMut efficiently reduces the number of steps necessary to introduce the mutations, requiring only 46 variants in total. Following the PDF document (Ref to SI), the protocol is organized into sequential rounds: in the first step, four variants are prepared starting from the wildtype; in the second step, eight variants are constructed using the first-round intermediates as templates and continues this hierarchical order to the fourth round.
+By identifying shared mutations across variants and optimal intermediate constructs, PriMut efficiently reduces the number of steps necessary to introduce the mutations, requiring only 46 variants in total. Following the PDF document (Ref to SI), the protocol is organized into sequential rounds: in the first step, four variants are prepared starting from the variant base; in the second step, eight variants are constructed using the first-round intermediates as templates and continues this hierarchical order to the fourth round.
 
 PriMut designed ten primer pairs covering single site mutations and two additional primer pairs each covering two mutations in close proximity (SI Table 2), reflecting the tool's ability to merge neighbouring mutations into a single primer.
 

@@ -18,7 +18,7 @@ at full size. The default workflow:
    CDS + protein are shown in the result view below.
 
 The map is also interactive for the *insertion* use case: clicking the backbone
-selects an insertion position, and **Insert gene** splices the current WT gene
+selects an insertion position, and **Insert gene** splices the current Variant base gene
 (from the New Project page) into the plasmid at that site, storing the full-length
 construct in the DNA sequence databank (role = plasmid) and switching to a result
 view.
@@ -114,7 +114,7 @@ class PlasmidPage(ScrollableFrame):
         self._insert_button = QPushButton("Insert gene")
         self._insert_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._insert_button.setToolTip(
-            "Splice the current WT gene (New Project page) into the plasmid at the clicked position"
+            "Splice the current Variant base gene (New Project page) into the plasmid at the clicked position"
         )
         self._insert_button.setEnabled(False)
         self._insert_button.clicked.connect(self._insert_gene)
@@ -223,10 +223,10 @@ class PlasmidPage(ScrollableFrame):
         Load the current gene.
 
         A gene already selected from the plasmid map (via the gene list or
-        "Find gene") takes priority and is preserved; otherwise the WT gene is
-        taken from the Input page (else the project's WT) for the insertion flow.
+        "Find gene") takes priority and is preserved; otherwise the Variant base gene is
+        taken from the Input page (else the project's Variant base) for the insertion flow.
         """
-        from primut.io import wt_io
+        from primut.io import variant_base_io
 
         # A gene selected from the plasmid is authoritative and must not be clobbered.
         if self._selected_gene_feature is not None and self._gene:
@@ -241,11 +241,11 @@ class PlasmidPage(ScrollableFrame):
             gene = last_dna
             gene_name = self._sequence_name(input_page)
         else:
-            # Fall back to the project's WT sequence from the database.
-            gene, gene_name = self._project_wt_gene()
+            # Fall back to the project's Variant base sequence from the database.
+            gene, gene_name = self._project_variant_base_gene()
         if gene:
             self._gene = gene
-            self._gene_name = gene_name or "WT gene"
+            self._gene_name = gene_name or "Variant base gene"
             self._gene_label.setText(f"Gene: {self._gene_name}  ({len(gene)} bp)")
             self._status_label.setText(
                 f"Loaded gene {self._gene_name!r}. Upload a plasmid, then select a gene or set an insertion point."
@@ -253,8 +253,10 @@ class PlasmidPage(ScrollableFrame):
         else:
             self._gene = ""
             self._gene_name = ""
-            self._gene_label.setText("Gene: not loaded (select a gene on the map, or set a WT DNA on New Project)")
-        del wt_io
+            self._gene_label.setText(
+                "Gene: not loaded (select a gene on the map, or set a Variant base DNA on New Project)"
+            )
+        del variant_base_io
 
     def _sequence_name(self, input_page: Any) -> str:
         """Return the Input page's sequence name (best effort)."""
@@ -266,9 +268,9 @@ class PlasmidPage(ScrollableFrame):
                 return ""
         return ""
 
-    def _project_wt_gene(self) -> tuple[str, str]:
-        """Return the project's WT gene ``(dna, name)`` from the database, or empty."""
-        from primut.io import databank_io, wt_io
+    def _project_variant_base_gene(self) -> tuple[str, str]:
+        """Return the project's Variant base gene ``(dna, name)`` from the database, or empty."""
+        from primut.io import databank_io, variant_base_io
 
         input_page = self._app._page("InputPage")
         project = ""
@@ -283,15 +285,15 @@ class PlasmidPage(ScrollableFrame):
         variants = databank_io.variants_for_project(self._app.engine, project)
         if not variants:
             return "", ""
-        wt_label = next((v.wt_label for v in variants if v.wt_label), "")
-        if not wt_label:
+        variant_base_label = next((v.variant_base_label for v in variants if v.variant_base_label), "")
+        if not variant_base_label:
             return "", ""
-        wt = wt_io.get_wt_sequence(self._app.engine, wt_label)
-        if wt is not None and wt.dna:
-            return wt.dna, wt.name
-        # The variant itself stores the WT DNA.
+        variant_base = variant_base_io.get_variant_base_sequence(self._app.engine, variant_base_label)
+        if variant_base is not None and variant_base.dna:
+            return variant_base.dna, variant_base.name
+        # The variant itself stores the Variant base DNA.
         dna = next((v.dna for v in variants if v.dna), "")
-        return dna, wt_label
+        return dna, variant_base_label
 
     # ------------------------------------------------------------------
     # Plasmid upload + selection
@@ -538,7 +540,7 @@ class PlasmidPage(ScrollableFrame):
             self._status_label.setText("Click the map first to choose an insertion point.")
             return
 
-        from primut.io import wt_io
+        from primut.io import variant_base_io
 
         plasmid = self._plasmid
         gene = self._gene
@@ -552,7 +554,7 @@ class PlasmidPage(ScrollableFrame):
             construct_dna = seq[:position] + gene + seq[position:]
         construct_name = f"{plasmid.name}_{gene_name}_pos{position + 1}"
         description = (
-            f"Full-length plasmid {plasmid.name} including the WT gene {gene_name} "
+            f"Full-length plasmid {plasmid.name} including the Variant base gene {gene_name} "
             f"(inserted at position {position + 1})."
         )
         meta = {
@@ -566,8 +568,8 @@ class PlasmidPage(ScrollableFrame):
         }
         # Store in the DNA sequence table (role = plasmid) so it is available in the
         # sequence databank and can be re-opened full-screen. Idempotent by name.
-        if wt_io.get_wt_sequence(self._app.engine, construct_name) is None:
-            wt_io.add_plasmid_construct(
+        if variant_base_io.get_variant_base_sequence(self._app.engine, construct_name) is None:
+            variant_base_io.add_plasmid_construct(
                 self._app.engine,
                 construct_name,
                 construct_dna,
@@ -587,7 +589,7 @@ class PlasmidPage(ScrollableFrame):
     def _show_result(self, construct_dna: str, gene_start: int, gene_length: int, gene_name: str) -> None:
         """Render the result view: plasmid + gene arc, DNA and protein underneath."""
         from primut.core.sequence import translate_dna_to_protein
-        from primut.io import wt_io
+        from primut.io import variant_base_io
         from primut.io.db import get_session
 
         # Rebuild a Plasmid view of the *original* plasmid (without the gene) so the
@@ -624,7 +626,7 @@ class PlasmidPage(ScrollableFrame):
         self._result_frame.setVisible(True)
         self._insert_button.setVisible(False)
         self._back_button.setVisible(True)
-        del get_session, wt_io
+        del get_session, variant_base_io
 
     # ------------------------------------------------------------------
     # Open a stored construct (from a databank double-click)
@@ -637,9 +639,9 @@ class PlasmidPage(ScrollableFrame):
         :param name: the construct name (a ``role="plasmid"`` DNA sequence).
         :return: ``True`` if the construct was found and shown.
         """
-        from primut.io import wt_io
+        from primut.io import variant_base_io
 
-        seq = wt_io.get_wt_sequence(self._app.engine, name)
+        seq = variant_base_io.get_variant_base_sequence(self._app.engine, name)
         if seq is None or not seq.dna:
             return False
         try:

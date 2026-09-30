@@ -48,7 +48,7 @@ class MutagenesisApp(QMainWindow):
     NAVIGATION: tuple[tuple[str, str], ...] = (
         ("New Project", "InputPage"),
         ("Variant Databank", "DatabankPage"),
-        ("Wildtype Protein", "WtProteinPage"),
+        ("Variant base Protein", "VariantBaseProteinPage"),
         ("Protocol Results", "ProtocolPage"),
         ("Primer", "PrimerPage"),
         ("Mutagenesis Review", "MutationFailurePage"),

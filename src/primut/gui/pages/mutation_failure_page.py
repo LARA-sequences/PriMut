@@ -51,7 +51,7 @@ class MutationFailurePage(ScrollableFrame):
         del parent
         self._app = app
         self._plan: Any = None  # a core CorrectionPlan once generated
-        self._wt_dna: str = ""
+        self._variant_base_dna: str = ""
         self._build()
         self._refresh()
 
@@ -175,7 +175,7 @@ class MutationFailurePage(ScrollableFrame):
         if variant is None:
             return
         intended = (variant.mutations or "").strip()
-        self._wt_dna = variant.dna or ""
+        self._variant_base_dna = variant.dna or ""
         self._intended_label.setText(f"Intended mutations:  {intended if intended else '(none)'}")
         self._obtained_entry.blockSignals(True)
         self._obtained_entry.setPlainText(intended)  # pre-fill with the intended set
@@ -226,7 +226,7 @@ class MutationFailurePage(ScrollableFrame):
             return
         intended = self._intended_list()
         obtained = self._obtained_list()
-        if not self._wt_dna:
+        if not self._variant_base_dna:
             self._result.setPlainText("No DNA template is stored for this variant, so a strategy cannot be designed.")
             return
         if not intended:
@@ -238,7 +238,7 @@ class MutationFailurePage(ScrollableFrame):
             self._save_button_enabled(False)
             self._status_label.setText("Nothing to correct: the obtained product matches the intended target.")
             return
-        plan = plan_correction(label, intended, obtained, self._wt_dna)
+        plan = plan_correction(label, intended, obtained, self._variant_base_dna)
         self._plan = plan
         self._result.setPlainText(_render_review_summary(plan))
         self._save_button_enabled(True)
@@ -277,7 +277,7 @@ class MutationFailurePage(ScrollableFrame):
 
         variant = databank_io.get_variant(engine, label)
         project = variant.project if variant is not None else None
-        wt_label = variant.wt_label if variant is not None else None
+        variant_base_label = variant.variant_base_label if variant is not None else None
         parent_map = correction_parent_map(plan)
         stored: list[str] = []
         for construct_label, mutations in correction_constructs(plan):
@@ -287,8 +287,8 @@ class MutationFailurePage(ScrollableFrame):
                     engine,
                     construct_label,
                     ",".join(mutations),
-                    dna=self._wt_dna or None,
-                    wt_label=wt_label,
+                    dna=self._variant_base_dna or None,
+                    variant_base_label=variant_base_label,
                     project=project,
                     parent=parent,
                 )

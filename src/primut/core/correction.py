@@ -11,7 +11,7 @@ This module is pure logic (no I/O, no GUI) and reuses the existing, well-tested
 machinery:
 
 - :func:`primut.core.mutation.apply_mutations` builds the obtained product's
-  DNA (the WT template with the obtained mutations applied) — the sequence the
+  DNA (the Variant base template with the obtained mutations applied) — the sequence the
   correction actually starts from.
 - :class:`~primut.core.primer_design.PrimerGenerator` designs the primers for
   the missing mutations *relative to the obtained product*, so the primers
@@ -46,7 +46,7 @@ class CorrectionPlan:
             obtained product (the correction target).
         needs_correction: ``False`` when nothing is missing (the product is
             already correct) and no pathway is generated.
-        template_dna: the obtained product's DNA (WT + obtained mutations) —
+        template_dna: the obtained product's DNA (Variant base + obtained mutations) —
             the sequence the correction pathway starts from.
         primer_sets: primer pairs designed for the missing mutations, relative
             to :attr:`template_dna`.
@@ -111,7 +111,7 @@ def plan_correction(
     intended_label: str,
     intended_mutations: list[str] | str,
     obtained_mutations: list[str] | str,
-    wt_dna: str,
+    variant_base_dna: str,
     *,
     variant_prefix: str | None = None,
     max_mutations_per_step: int = 1,
@@ -121,14 +121,14 @@ def plan_correction(
     """
     Plan a correction pathway for a partially-failed variant.
 
-    The correction starts from the **obtained** product (the WT template with the
+    The correction starts from the **obtained** product (the Variant base template with the
     obtained mutations applied) and designs a new generation pathway that
     introduces only the **missing** mutations to reach the intended target.
 
     :param intended_label: the label of the variant to correct.
     :param intended_mutations: the full target mutation set.
     :param obtained_mutations: the mutations sequencing confirmed present.
-    :param wt_dna: the WT template DNA (flanks + CDS + stop).
+    :param variant_base_dna: the Variant base template DNA (flanks + CDS + stop).
     :param variant_prefix: label prefix for the correction constructs (defaults
         to ``"<intended_label>-fix-"``).
     :param max_mutations_per_step: primer groups to batch per reaction.
@@ -157,11 +157,11 @@ def plan_correction(
             protocol=None,
         )
 
-    # The obtained product's DNA: the WT template with the obtained mutations
+    # The obtained product's DNA: the Variant base template with the obtained mutations
     # applied. This is the sequence physically present and the correction starts
-    # from here, so the primers anneal to it (not to the WT).
+    # from here, so the primers anneal to it (not to the Variant base).
     obtained_parsed = _parse_mutations(obtained)
-    template_dna = apply_mutations(wt_dna, obtained_parsed, flank_size_bases // 3)
+    template_dna = apply_mutations(variant_base_dna, obtained_parsed, flank_size_bases // 3)
 
     # Design primers for the missing mutations relative to the obtained product.
     generator = PrimerGenerator(flank_size_bases=flank_size_bases)

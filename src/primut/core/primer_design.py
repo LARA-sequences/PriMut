@@ -1,7 +1,7 @@
 """
 SDM primer design for PriMut.
 
-The :class:`PrimerGenerator` turns a wild-type DNA sequence (CDS + 30 bp flanks)
+The :class:`PrimerGenerator` turns a variant base DNA sequence (CDS + 30 bp flanks)
 and a list of mutations into forward/reverse primer pairs with balanced melting
 temperatures, optimal overlaps, and GC checks. Close mutations are merged and
 groups with too many nucleotide changes are split. The design algorithm is a
@@ -108,21 +108,21 @@ class PrimerGenerator:
 
     def validate_mutations(self, dna: str, variant_list: list[list[str]]) -> None:
         """
-        Validate that every mutation matches the wild-type residue.
+        Validate that every mutation matches the variant base residue.
 
         :param dna: the full template sequence.
         :param variant_list: a list of variants, each a list of mutation strings.
-        :raises ValueError: if a mutation's original residue differs from the WT.
+        :raises ValueError: if a mutation's original residue differs from the Variant base.
         """
         for variant in variant_list:
             for mut_str in variant:
                 original, position, _new = parse_mutation(mut_str)
                 codon_start = (position - 1 + self.flank_size_codons) * 3
                 codon_seq = dna[codon_start : codon_start + 3]
-                wt_aa = GENETIC_CODE.get(codon_seq, "X")
-                if wt_aa != original:
+                variant_base_aa = GENETIC_CODE.get(codon_seq, "X")
+                if variant_base_aa != original:
                     raise ValueError(
-                        f"Mutation {mut_str} does not match WT residue {wt_aa!r} "
+                        f"Mutation {mut_str} does not match Variant base residue {variant_base_aa!r} "
                         f"at coding position {position} (codon {codon_seq})"
                     )
 
@@ -180,7 +180,7 @@ class PrimerGenerator:
         crit_flank_limit = 2
         reverse_flank_weight = 2.0
         forward_flank_weight = 1.5
-        wt_inside_weight = 0.5
+        variant_base_inside_weight = 0.5
         penalty_per_missing = 50
         upstream_bias_weight = 0.2
 
@@ -206,7 +206,7 @@ class PrimerGenerator:
                 overlap_seq = mutated_seq[start_pos:end_pos]
                 overlap_tm = calculate_tm(overlap_seq)
                 total_mut_nt = count * 3
-                total_wt_nt = curr_len - total_mut_nt
+                total_variant_base_nt = curr_len - total_mut_nt
                 flank_penalty = 0
                 if fwd_flank < min_inside_flank:
                     flank_penalty += (min_inside_flank - fwd_flank) * penalty_per_missing
@@ -216,7 +216,7 @@ class PrimerGenerator:
                     count * 1000
                     + fwd_flank * forward_flank_weight
                     + rev_flank * reverse_flank_weight
-                    + total_wt_nt * wt_inside_weight
+                    + total_variant_base_nt * variant_base_inside_weight
                     - ext_span * 10
                     - flank_penalty
                     - abs(overlap_tm - self.TARGET_TM)

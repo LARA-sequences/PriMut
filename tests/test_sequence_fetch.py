@@ -14,7 +14,7 @@ from primut.core.sequence import (
 
 class TestSanitize:
     def test_strips_fasta_header_and_whitespace(self) -> None:
-        raw = ">wt\nATG AAA \nAGC TCT\nACG AGT"
+        raw = ">variant_base\nATG AAA \nAGC TCT\nACG AGT"
         assert sanitize_sequence(raw, alphabet="ACGT") == "ATGAAAAGCTCTACGAGT"
 
     def test_empty(self) -> None:
@@ -36,7 +36,7 @@ class TestDetect:
 
     def test_nucleotide_with_header(self) -> None:
         # A FASTA header must not pollute the decision.
-        assert detect_sequence_type(">wt\nATGAAAAGCTCTACGAGT") == "nucleotide"
+        assert detect_sequence_type(">variant_base\nATGAAAAGCTCTACGAGT") == "nucleotide"
         assert detect_sequence_type(">HBB\nMVHLTPEEKS") == "protein"
 
     def test_protein(self) -> None:
@@ -55,7 +55,7 @@ class TestTranslate:
     def test_dna_with_header_and_whitespace(self) -> None:
         # The crash case: a pasted plain DNA sequence with a header + whitespace
         # must translate without raising.
-        result = translate_dna_to_protein(">wt\nATG AAA \nAGC TCT\nACG AGT")
+        result = translate_dna_to_protein(">variant_base\nATG AAA \nAGC TCT\nACG AGT")
         assert result == "MKSSTS"
 
     def test_rna(self) -> None:

@@ -54,7 +54,7 @@ class BuildOrderPlanner:
         :param primer_sets: the primer-generator output (list of dicts with
             ``"mutations"``); used to build the primer groups.
         :param existing_databank: mapping of existing label → comma-joined mutations.
-        :param skip_databank: if ``True``, ignore the databank and build from WT.
+        :param skip_databank: if ``True``, ignore the databank and build from Variant base.
         :param mode: the protocol mode (``standard`` or ``colony_based``).
         """
         self.variant_input = variant_input
@@ -119,7 +119,7 @@ class BuildOrderPlanner:
 
         planning_variants: dict[tuple[str, ...], str] = dict(existing_variants)
         if not planning_variants:
-            planning_variants[()] = "wildtype"
+            planning_variants[()] = "variant_base"
 
         # 5. Plan each target variant.
         for target_mutations in variants:

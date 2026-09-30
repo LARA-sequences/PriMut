@@ -1,10 +1,10 @@
 """
-SQLModel ORM layer for PriMut's persistent databank, WT sequences, and workflows.
+SQLModel ORM layer for PriMut's persistent databank, Variant base sequences, and workflows.
 
 All persistence goes through SQLModel over SQLite (the stdlib ``sqlite3``
-driver). Three table models — :class:`Variant`, :class:`WildtypeSequence`, and
+driver). Three table models — :class:`Variant`, :class:`VariantBaseSequence`, and
 :class:`Workflow` — share the common :class:`_RecordBase` base (id, created_at,
-modified_at). :class:`WildtypeSequence` and :class:`Workflow` both record the
+modified_at). :class:`VariantBaseSequence` and :class:`Workflow` both record the
 PDB and UniProt identifiers of the source sequence so the provenance of a
 sequence is preserved.
 """
@@ -23,16 +23,16 @@ from sqlmodel import Field, Session, SQLModel, create_engine
 #: Environment variable that overrides the default database path.
 DB_PATH_ENV_VAR = "PRIMUT_DB_PATH"
 
-#: Role values for a saved DNA sequence (``WildtypeSequence.role``).
-#: A sequence is not always a "wild-type protein template" — it can be a plasmid
+#: Role values for a saved DNA sequence (``VariantBaseSequence.role``).
+#: A sequence is not always a "variant base protein template" — it can be a plasmid
 #: (possibly with a gene inserted), a coding-dna-sequence, or a primer.
-ROLE_WILDTYPE = "wildtype"
+ROLE_VARIANT_BASE = "variant_base"
 ROLE_PLASMID = "plasmid"
 ROLE_CDS = "coding_dna_sequence"
 ROLE_PRIMER = "primer"
 
 #: All valid role values (for validation / UI dropdowns).
-SEQUENCE_ROLES: tuple[str, ...] = (ROLE_WILDTYPE, ROLE_PLASMID, ROLE_CDS, ROLE_PRIMER)
+SEQUENCE_ROLES: tuple[str, ...] = (ROLE_VARIANT_BASE, ROLE_PLASMID, ROLE_CDS, ROLE_PRIMER)
 
 
 def _default_db_path() -> Path:
@@ -66,7 +66,7 @@ class Variant(_RecordBase, table=True):
     label: str = Field(index=True, unique=True)
     mutations: str = Field(default="", index=True)
     dna: str | None = Field(default=None)
-    wt_label: str | None = Field(default=None)
+    variant_base_label: str | None = Field(default=None)
     #: The project this variant belongs to (entered on the New Project page).
     project: str | None = Field(default=None, index=True)
     #: The label of the parent variant this one was generated from (the template it
@@ -75,17 +75,17 @@ class Variant(_RecordBase, table=True):
     parent: str | None = Field(default=None, index=True)
 
 
-class WildtypeSequence(_RecordBase, table=True):
-    """A saved DNA sequence (wild-type, plasmid, CDS, or primer)."""
+class VariantBaseSequence(_RecordBase, table=True):
+    """A saved DNA sequence (variant base, plasmid, CDS, or primer)."""
 
     name: str = Field(index=True, unique=True)
     dna: str | None = Field(default=None)
     protein: str | None = Field(default=None)
     pdb_code: str | None = Field(default=None, index=True)
     uniprot_accession: str | None = Field(default=None, index=True)
-    #: The role of this sequence (wildtype / plasmid / coding_dna_sequence / primer).
-    role: str = Field(default=ROLE_WILDTYPE, index=True)
-    #: A human-readable description (e.g. "Full-length plasmid P containing the WT gene X").
+    #: The role of this sequence (variant base / plasmid / coding_dna_sequence / primer).
+    role: str = Field(default=ROLE_VARIANT_BASE, index=True)
+    #: A human-readable description (e.g. "Full-length plasmid P containing the Variant base gene X").
     description: str = Field(default="")
     #: Compact JSON metadata for a plasmid construct (insertion position, gene, …)
     #: so the plasmid can be re-rendered full-screen. Empty for non-plasmid rows.
@@ -117,7 +117,7 @@ class Workflow(_RecordBase, table=True):
 
 #: (table, (column, sqlite type)) pairs added to pre-existing databases.
 _MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    "WildtypeSequence": (
+    "VariantBaseSequence": (
         ("pdb_code", "VARCHAR"),
         ("uniprot_accession", "VARCHAR"),
         ("role", "VARCHAR"),
@@ -142,6 +142,7 @@ def _ensure_columns(engine: Engine) -> None:
     from sqlalchemy import text
 
     with engine.begin() as conn:
+        _migrate_variant_base_terminology(conn)
         for table, columns in _MIGRATIONS.items():
             rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
             existing = {row[1] for row in rows}
@@ -151,13 +152,66 @@ def _ensure_columns(engine: Engine) -> None:
         _migrate_plasmid_terminology(conn)
 
 
+def _migrate_variant_base_terminology(conn: Connection) -> None:
+    """
+    Migrate pre-existing databases from the "WT" / "wild type" terminology.
+
+    Three stored things referenced the old term:
+
+    - the ``wildtypesequence`` table (renamed to ``variantbasesequence``),
+    - the ``Variant.wt_label`` column (renamed to ``variant_base_label``), and
+    - the ``VariantBaseSequence.role`` value (``"wildtype"`` → ``"variant_base"``).
+
+    SQLite ``ALTER TABLE RENAME TO`` / ``RENAME COLUMN`` are used only when the
+    old name is present, so fresh databases (already created with the new names)
+    are unaffected.
+
+    :param conn: a SQLAlchemy connection inside an open transaction.
+    :return: None.
+    """
+    from sqlalchemy import text
+
+    tables = {row[0] for row in conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'")).fetchall()}
+    if "wildtypesequence" in tables:
+        # ``create_all`` has already created the (empty) new table, so the old one
+        # must be moved in: drop the empty new table and rename the old over it.
+        old_count = conn.execute(text("SELECT COUNT(*) FROM wildtypesequence")).scalar()
+        new_count = (
+            0
+            if "variantbasesequence" not in tables
+            else conn.execute(text("SELECT COUNT(*) FROM variantbasesequence")).scalar()
+        )
+        if new_count == 0:
+            if "variantbasesequence" in tables:
+                conn.execute(text("DROP TABLE variantbasesequence"))
+            conn.execute(text("ALTER TABLE wildtypesequence RENAME TO variantbasesequence"))
+        elif old_count:
+            # Both have data (unexpected); carry the old rows into the new table.
+            conn.execute(
+                text(
+                    "INSERT OR IGNORE INTO variantbasesequence (id, created_at, modified_at, name, dna, "
+                    "protein, pdb_code, uniprot_accession, role, description, plasmid_meta) "
+                    "SELECT id, created_at, modified_at, name, dna, protein, pdb_code, uniprot_accession, "
+                    "role, description, plasmid_meta FROM wildtypesequence"
+                )
+            )
+            conn.execute(text("DROP TABLE wildtypesequence"))
+    variant_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(variant)")).fetchall()}
+    if "wt_label" in variant_cols and "variant_base_label" not in variant_cols:
+        conn.execute(text("ALTER TABLE variant RENAME COLUMN wt_label TO variant_base_label"))
+    if "variantbasesequence" in tables:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(variantbasesequence)")).fetchall()}
+        if "role" in cols:
+            conn.execute(text("UPDATE variantbasesequence SET role = 'variant_base' WHERE role = 'wildtype'"))
+
+
 def _migrate_plasmid_terminology(conn: Connection) -> None:
     """
     Migrate pre-existing databases from the old "vector" terminology to "plasmid".
 
     Two things are stored that referenced "vector":
 
-    - the ``WildtypeSequence.role`` value (``"vector"`` → ``"plasmid"``), and
+    - the ``VariantBaseSequence.role`` value (``"vector"`` → ``"plasmid"``), and
     - the ``vector_meta`` column (renamed to ``plasmid_meta``), whose data is
       copied across so a stored plasmid construct keeps its re-render metadata.
 
@@ -166,16 +220,16 @@ def _migrate_plasmid_terminology(conn: Connection) -> None:
     """
     from sqlalchemy import text
 
-    wt_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(wildtypesequence)")).fetchall()}
-    if "vector_meta" in wt_cols and "plasmid_meta" in wt_cols:
+    variant_base_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(variantbasesequence)")).fetchall()}
+    if "vector_meta" in variant_base_cols and "plasmid_meta" in variant_base_cols:
         conn.execute(
             text(
-                "UPDATE wildtypesequence SET plasmid_meta = COALESCE(NULLIF(vector_meta, ''), '') "
+                "UPDATE variantbasesequence SET plasmid_meta = COALESCE(NULLIF(vector_meta, ''), '') "
                 "WHERE plasmid_meta IS NULL OR plasmid_meta = ''"
             )
         )
-    if "role" in wt_cols:
-        conn.execute(text("UPDATE wildtypesequence SET role = 'plasmid' WHERE role = 'vector'"))
+    if "role" in variant_base_cols:
+        conn.execute(text("UPDATE variantbasesequence SET role = 'plasmid' WHERE role = 'vector'"))
 
 
 def get_engine(db_path: Path | str | None = None) -> Engine:

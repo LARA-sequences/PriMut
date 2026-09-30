@@ -438,7 +438,7 @@ class DatabankPage(ScrollableFrame):
         """
         Build the aligned protein **and** DNA rows for a project's variants.
 
-        The DNA rows carry each variant's full gene (the WT template with its
+        The DNA rows carry each variant's full gene (the Variant base template with its
         mutations applied), so the alignment can toggle between the protein
         translation and the nucleotide sequence.
 
@@ -446,26 +446,26 @@ class DatabankPage(ScrollableFrame):
         :return: ``(protein_rows, dna_rows)``, each a list of ``(label, sequence)``.
         """
         from primut.core.mutation import apply_mutations, parse_mutation
-        from primut.core.variant_sequence import apply_mutations_to_protein, wt_protein
+        from primut.core.variant_sequence import apply_mutations_to_protein, variant_base_protein
         from primut.io import databank_io
 
         variants = databank_io.variants_for_project(self._app.engine, project)
         if not variants:
             return [], []
-        wt_dna = next((v.dna for v in variants if v.dna), "")
-        if not wt_dna:
+        variant_base_dna = next((v.dna for v in variants if v.dna), "")
+        if not variant_base_dna:
             return [(v.label, "") for v in variants], [(v.label, "") for v in variants]
         table = int(self._app.config_manager.get_config().translation_table)
-        wt = wt_protein(wt_dna, table=table)
-        protein_rows = [(v.label, apply_mutations_to_protein(wt, v.mutations or "")) for v in variants]
-        # Each variant's full gene: the WT template with its codons changed.
+        variant_base = variant_base_protein(variant_base_dna, table=table)
+        protein_rows = [(v.label, apply_mutations_to_protein(variant_base, v.mutations or "")) for v in variants]
+        # Each variant's full gene: the Variant base template with its codons changed.
         dna_rows: list[tuple[str, str]] = []
         for v in variants:
             try:
                 parsed = [parse_mutation(m) for m in (v.mutations or "").split(",") if m.strip()]
-                dna = apply_mutations(wt_dna, parsed)
+                dna = apply_mutations(variant_base_dna, parsed)
             except ValueError:
-                dna = wt_dna
+                dna = variant_base_dna
             dna_rows.append((v.label, dna))
         return protein_rows, dna_rows
 
@@ -594,9 +594,9 @@ class DatabankPage(ScrollableFrame):
 
         :return: None.
         """
-        from primut.io import wt_io
+        from primut.io import variant_base_io
 
-        constructs = wt_io.list_plasmid_constructs(self._app.engine)
+        constructs = variant_base_io.list_plasmid_constructs(self._app.engine)
         if not constructs:
             return
         palette = self._app.active_palette
@@ -627,9 +627,9 @@ class DatabankPage(ScrollableFrame):
         :return: None.
         """
         from primut.gui.pages.plasmid_page import PlasmidPage
-        from primut.io import wt_io
+        from primut.io import variant_base_io
 
-        construct = wt_io.get_wt_sequence(self._app.engine, label)
+        construct = variant_base_io.get_variant_base_sequence(self._app.engine, label)
         from primut.io.db import ROLE_PLASMID
 
         if construct is not None and construct.role == ROLE_PLASMID:

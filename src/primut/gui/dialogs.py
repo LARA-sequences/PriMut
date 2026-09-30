@@ -31,7 +31,7 @@ def _engine(app: object) -> Any:
 
 
 class SequenceManagementDialog(QDialog):
-    """Load or delete saved wild-type sequences."""
+    """Load or delete saved variant base sequences."""
 
     def __init__(self, parent: Any, app: object, on_load: Callable[[str, str], None] | None = None) -> None:
         """
@@ -47,7 +47,7 @@ class SequenceManagementDialog(QDialog):
         self._app = app
         self._on_load = on_load
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Saved WT sequences"))
+        layout.addWidget(QLabel("Saved Variant base sequences"))
         self._list = QPlainTextEdit()
         layout.addWidget(self._list)
         self._load_list()
@@ -65,10 +65,10 @@ class SequenceManagementDialog(QDialog):
         layout.addLayout(buttons)
 
     def _load_list(self) -> None:
-        """List the saved WT sequences."""
-        from primut.io import wt_io
+        """List the saved Variant base sequences."""
+        from primut.io import variant_base_io
 
-        sequences = wt_io.load_wt_sequences(_engine(self._app))
+        sequences = variant_base_io.load_variant_base_sequences(_engine(self._app))
         self._list.setPlainText("\n".join(s.name for s in sequences) or "(none)")
 
     def _load_selected(self) -> None:
@@ -207,13 +207,13 @@ class CorrectionDialog(QDialog):
         self._label = variant_label
         self._on_done = on_done
         self._plan: Any = None  # a core CorrectionPlan once generated
-        self._wt_dna = ""
+        self._variant_base_dna = ""
 
         from primut.io import databank_io
 
         variant = databank_io.get_variant(_engine(self._app), variant_label)
         intended = (variant.mutations or "").strip() if variant is not None else ""
-        self._wt_dna = (variant.dna or "") if variant is not None else ""
+        self._variant_base_dna = (variant.dna or "") if variant is not None else ""
 
         layout = QVBoxLayout(self)
         intro = QLabel(
@@ -293,7 +293,7 @@ class CorrectionDialog(QDialog):
 
         intended = self._intended_list()
         obtained = self._obtained_list()
-        if not self._wt_dna:
+        if not self._variant_base_dna:
             self._result.setPlainText("No DNA template is stored for this variant, so a pathway cannot be designed.")
             return
         if not intended:
@@ -304,7 +304,7 @@ class CorrectionDialog(QDialog):
             self._plan = None
             self._save_button.setEnabled(False)
             return
-        plan = plan_correction(self._label, intended, obtained, self._wt_dna)
+        plan = plan_correction(self._label, intended, obtained, self._variant_base_dna)
         self._plan = plan
         self._result.setPlainText(_render_correction_summary(plan))
         # Render the protocol HTML too (stored with the workflow on save).
@@ -335,12 +335,12 @@ class CorrectionDialog(QDialog):
 
         # Store each corrected construct in the databank so the product can be
         # sequenced and corrected again (the re-iteration loop). They inherit the
-        # original variant's WT DNA + project so a later correction can be planned,
+        # original variant's Variant base DNA + project so a later correction can be planned,
         # and each carries its **parent dependency** (the template it was mutated
         # from) so the mutagenesis tree is traceable.
         variant = databank_io.get_variant(engine, self._label)
         project = variant.project if variant is not None else None
-        wt_label = variant.wt_label if variant is not None else None
+        variant_base_label = variant.variant_base_label if variant is not None else None
         parent_map = correction_parent_map(plan)
         stored: list[str] = []
         for construct_label, mutations in correction_constructs(plan):
@@ -350,8 +350,8 @@ class CorrectionDialog(QDialog):
                     engine,
                     construct_label,
                     ",".join(mutations),
-                    dna=self._wt_dna or None,
-                    wt_label=wt_label,
+                    dna=self._variant_base_dna or None,
+                    variant_base_label=variant_base_label,
                     project=project,
                     parent=parent,
                 )

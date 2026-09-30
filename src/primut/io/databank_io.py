@@ -72,7 +72,7 @@ def add_variant(
     label: str,
     mutations: str,
     dna: str | None = None,
-    wt_label: str | None = None,
+    variant_base_label: str | None = None,
     project: str | None = None,
     parent: str | None = None,
 ) -> Variant:
@@ -83,14 +83,21 @@ def add_variant(
     :param label: the unique variant label.
     :param mutations: comma-joined mutation string.
     :param dna: optional DNA sequence.
-    :param wt_label: optional label of the parent WT sequence.
+    :param variant_base_label: optional label of the parent Variant base sequence.
     :param project: optional project name this variant belongs to.
     :param parent: optional label of the parent variant this one was generated
         from (records the mutagenesis tree for traceability).
     :return: the new :class:`Variant`.
     """
     with get_session(engine) as session:
-        variant = Variant(label=label, mutations=mutations, dna=dna, wt_label=wt_label, project=project, parent=parent)
+        variant = Variant(
+            label=label,
+            mutations=mutations,
+            dna=dna,
+            variant_base_label=variant_base_label,
+            project=project,
+            parent=parent,
+        )
         session.add(variant)
         session.flush()
         return variant
@@ -101,7 +108,7 @@ def update_variant(
     label: str,
     mutations: str | None = None,
     dna: str | None = None,
-    wt_label: str | None = None,
+    variant_base_label: str | None = None,
     project: str | None = None,
     parent: str | None = None,
 ) -> Variant | None:
@@ -112,7 +119,7 @@ def update_variant(
     :param label: the variant label.
     :param mutations: new mutation string, or ``None`` to keep.
     :param dna: new DNA sequence, or ``None`` to keep.
-    :param wt_label: new WT label, or ``None`` to keep.
+    :param variant_base_label: new Variant base label, or ``None`` to keep.
     :param project: new project name, or ``None`` to keep.
     :param parent: new parent-variant label, or ``None`` to keep.
     :return: the updated :class:`Variant`, or ``None`` if not found.
@@ -125,8 +132,8 @@ def update_variant(
             variant.mutations = mutations
         if dna is not None:
             variant.dna = dna
-        if wt_label is not None:
-            variant.wt_label = wt_label
+        if variant_base_label is not None:
+            variant.variant_base_label = variant_base_label
         if project is not None:
             variant.project = project
         if parent is not None:
@@ -162,7 +169,7 @@ def project_summaries(engine: Engine) -> list[dict[str, object]]:
     For every project (and the unassigned group) this returns a dict with:
     ``name`` (the project label, or ``""`` for unassigned), ``variants`` (the
     number of variants), ``mutations`` (the total number of individual mutations
-    across the project's variants), ``source`` (the most common WT label, e.g. a
+    across the project's variants), ``source`` (the most common Variant base label, e.g. a
     PDB / UniProt identifier, or ``""``), and ``updated`` (the newest variant's
     ``created_at``).
 
@@ -176,9 +183,9 @@ def project_summaries(engine: Engine) -> list[dict[str, object]]:
         grouped.setdefault(variant.project or "", []).append(variant)
     summaries: list[dict[str, object]] = []
     for name, members in grouped.items():
-        # The most common WT label (the sequence source) across the project.
-        wt_labels = [v.wt_label for v in members if v.wt_label]
-        source = max(set(wt_labels), key=wt_labels.count) if wt_labels else ""
+        # The most common Variant base label (the sequence source) across the project.
+        variant_base_labels = [v.variant_base_label for v in members if v.variant_base_label]
+        source = max(set(variant_base_labels), key=variant_base_labels.count) if variant_base_labels else ""
         mutation_total = sum(len([m for m in (v.mutations or "").split(",") if m.strip()]) for v in members)
         updated = max((v.created_at for v in members), default=datetime.min)
         summaries.append(

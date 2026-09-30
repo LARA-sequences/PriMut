@@ -22,7 +22,8 @@ class TestColonyMode:
 
     def test_html_colony_note(self) -> None:
         protocol = Protocol(
-            mode=ProtocolMode.COLONY_BASED.value, rounds=[ProtocolRound(1, [ProtocolStep("v1", "wt", ["A1B"])])]
+            mode=ProtocolMode.COLONY_BASED.value,
+            rounds=[ProtocolRound(1, [ProtocolStep("v1", "variant_base", ["A1B"])])],
         )
         html = render_html(protocol)
         assert "Colony-based" in html
@@ -30,14 +31,15 @@ class TestColonyMode:
 
     def test_html_standard_note(self) -> None:
         protocol = Protocol(
-            mode=ProtocolMode.STANDARD.value, rounds=[ProtocolRound(1, [ProtocolStep("v1", "wt", ["A1B"])])]
+            mode=ProtocolMode.STANDARD.value, rounds=[ProtocolRound(1, [ProtocolStep("v1", "variant_base", ["A1B"])])]
         )
         html = render_html(protocol)
         assert "Standard protocol" in html
 
     def test_pdf_colony_note(self) -> None:
         protocol = Protocol(
-            mode=ProtocolMode.COLONY_BASED.value, rounds=[ProtocolRound(1, [ProtocolStep("v1", "wt", ["A1B"])])]
+            mode=ProtocolMode.COLONY_BASED.value,
+            rounds=[ProtocolRound(1, [ProtocolStep("v1", "variant_base", ["A1B"])])],
         )
         pdf = render_pdf(protocol)
         assert b"Colony-based" in pdf
@@ -47,7 +49,7 @@ class TestProtocolRefinements:
     def test_reaction_count_property(self) -> None:
         protocol = Protocol(
             rounds=[
-                ProtocolRound(1, [ProtocolStep("v1", "wt", ["A1B"])]),
+                ProtocolRound(1, [ProtocolStep("v1", "variant_base", ["A1B"])]),
                 ProtocolRound(2, [ProtocolStep("v2", "v1", ["C2D"]), ProtocolStep("v3", "v1", ["E3F"])]),
             ]
         )
@@ -56,7 +58,7 @@ class TestProtocolRefinements:
     def test_round_summary_helper(self) -> None:
         protocol = Protocol(
             rounds=[
-                ProtocolRound(1, [ProtocolStep("v1", "wt", ["A1B"])]),
+                ProtocolRound(1, [ProtocolStep("v1", "variant_base", ["A1B"])]),
                 ProtocolRound(2, [ProtocolStep("v2", "v1", ["C2D"]), ProtocolStep("v3", "v1", ["E3F"])]),
             ]
         )

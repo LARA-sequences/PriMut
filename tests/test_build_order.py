@@ -38,7 +38,7 @@ class TestBuildOrder:
 
     def test_no_shared_mutations(self) -> None:
         # Two targets that share no mutation must each be built independently
-        # from the wild type — no intermediate is shared between them.
+        # from the variant base — no intermediate is shared between them.
         primer_sets = [{"mutations": ["A1B"]}, {"mutations": ["C2D"]}]
         planner = BuildOrderPlanner(
             variant_input=[["A1B"], ["C2D"]],
@@ -50,9 +50,9 @@ class TestBuildOrder:
         protocol = planner.plan()
         # Each single-mutation target is one independent reaction.
         assert protocol.reaction_count == 2
-        # Both steps parent off the wild type (no shared intermediate).
+        # Both steps parent off the variant base (no shared intermediate).
         parents = {step.parent_variant for round_ in protocol.rounds for step in round_.steps}
-        assert parents == {"wildtype"}
+        assert parents == {"variant_base"}
 
     def test_empty_variant_list(self) -> None:
         planner = BuildOrderPlanner(

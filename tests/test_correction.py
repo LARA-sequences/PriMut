@@ -47,7 +47,7 @@ def test_correction_detects_missing_and_designs_primers(template_dna: str) -> No
     plan = plan_correction("V-01", ["K2N", "L3A", "R5L"], ["K2N", "L3A"], template_dna)
     assert plan.needs_correction is True
     assert plan.missing_mutations == ["R5L"]
-    # The template is the obtained product: WT with K2N + L3A applied.
+    # The template is the obtained product: Variant base with K2N + L3A applied.
     obtained_template = apply_mutations(
         template_dna, [parse_mutation("K2N"), parse_mutation("L3A")], flank_size_codons=10
     )
@@ -81,7 +81,7 @@ def test_correction_with_no_obtained_mutations(template_dna: str) -> None:
     plan = plan_correction("V-01", ["K2N", "L3A"], [], template_dna)
     assert plan.needs_correction is True
     assert plan.missing_mutations == ["K2N", "L3A"]
-    # With no obtained mutations the template is the WT itself.
+    # With no obtained mutations the template is the Variant base itself.
     assert plan.template_dna == template_dna
     assert plan.protocol is not None
 

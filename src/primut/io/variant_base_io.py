@@ -1,4 +1,4 @@
-"""High-level operations on saved wild-type sequences (SQLModel-backed)."""
+"""High-level operations on saved variant base sequences (SQLModel-backed)."""
 
 from __future__ import annotations
 
@@ -7,47 +7,47 @@ from datetime import datetime
 from sqlalchemy.engine import Engine
 from sqlmodel import select
 
-from primut.io.db import WildtypeSequence, get_session
+from primut.io.db import VariantBaseSequence, get_session
 
-#: In-memory undo stack of WT-sequence snapshots (name → (dna, protein)).
+#: In-memory undo stack of Variant base-sequence snapshots (name → (dna, protein)).
 _undo_stack: list[dict[str, tuple[str | None, str | None]]] = []
 
 
-def load_wt_sequences(engine: Engine) -> list[WildtypeSequence]:
+def load_variant_base_sequences(engine: Engine) -> list[VariantBaseSequence]:
     """
-    Return all saved wild-type sequences.
+    Return all saved variant base sequences.
 
     :param engine: the database engine.
-    :return: the list of :class:`WildtypeSequence` records.
+    :return: the list of :class:`VariantBaseSequence` records.
     """
     with get_session(engine) as session:
-        return list(session.exec(select(WildtypeSequence)).all())
+        return list(session.exec(select(VariantBaseSequence)).all())
 
 
-def get_wt_sequence(engine: Engine, name: str) -> WildtypeSequence | None:
+def get_variant_base_sequence(engine: Engine, name: str) -> VariantBaseSequence | None:
     """
-    Fetch a single WT sequence by name.
+    Fetch a single Variant base sequence by name.
 
     :param engine: the database engine.
     :param name: the sequence name.
-    :return: the :class:`WildtypeSequence`, or ``None`` if not found.
+    :return: the :class:`VariantBaseSequence`, or ``None`` if not found.
     """
     with get_session(engine) as session:
-        return session.exec(select(WildtypeSequence).where(WildtypeSequence.name == name)).first()
+        return session.exec(select(VariantBaseSequence).where(VariantBaseSequence.name == name)).first()
 
 
-def add_wt_sequence(engine: Engine, name: str, dna: str, protein: str | None = None) -> WildtypeSequence:
+def add_variant_base_sequence(engine: Engine, name: str, dna: str, protein: str | None = None) -> VariantBaseSequence:
     """
-    Insert a new WT sequence.
+    Insert a new Variant base sequence.
 
     :param engine: the database engine.
     :param name: the unique sequence name.
     :param dna: the DNA sequence.
     :param protein: optional protein sequence.
-    :return: the new :class:`WildtypeSequence`.
+    :return: the new :class:`VariantBaseSequence`.
     """
     with get_session(engine) as session:
-        seq = WildtypeSequence(name=name, dna=dna, protein=protein)
+        seq = VariantBaseSequence(name=name, dna=dna, protein=protein)
         session.add(seq)
         session.flush()
         return seq
@@ -61,7 +61,7 @@ def add_plasmid_construct(
     description: str = "",
     plasmid_meta: str = "",
     protein: str | None = None,
-) -> WildtypeSequence:
+) -> VariantBaseSequence:
     """
     Store a plasmid construct (a plasmid with a gene inserted) as a DNA sequence.
 
@@ -76,12 +76,12 @@ def add_plasmid_construct(
     :param description: a human-readable description.
     :param plasmid_meta: compact JSON metadata for re-rendering the plasmid map.
     :param protein: optional translated protein.
-    :return: the new :class:`WildtypeSequence`.
+    :return: the new :class:`VariantBaseSequence`.
     """
     from primut.io.db import ROLE_PLASMID
 
     with get_session(engine) as session:
-        seq = WildtypeSequence(
+        seq = VariantBaseSequence(
             name=name,
             dna=construct_dna,
             protein=protein,
@@ -94,25 +94,25 @@ def add_plasmid_construct(
         return seq
 
 
-def list_plasmid_constructs(engine: Engine) -> list[WildtypeSequence]:
+def list_plasmid_constructs(engine: Engine) -> list[VariantBaseSequence]:
     """
     Return all saved plasmid constructs (``role="plasmid"``), ordered by name.
 
     :param engine: the database engine.
-    :return: the plasmid-construct :class:`WildtypeSequence` records.
+    :return: the plasmid-construct :class:`VariantBaseSequence` records.
     """
     from primut.io.db import ROLE_PLASMID
 
     with get_session(engine) as session:
-        rows = session.exec(select(WildtypeSequence).where(WildtypeSequence.role == ROLE_PLASMID)).all()
+        rows = session.exec(select(VariantBaseSequence).where(VariantBaseSequence.role == ROLE_PLASMID)).all()
     return sorted(rows, key=lambda s: s.name)
 
 
-def update_wt_sequence(
+def update_variant_base_sequence(
     engine: Engine, name: str, dna: str | None = None, protein: str | None = None
-) -> WildtypeSequence | None:
+) -> VariantBaseSequence | None:
     """
-    Update an existing WT sequence (only non-``None`` arguments are changed).
+    Update an existing Variant base sequence (only non-``None`` arguments are changed).
 
     :param engine: the database engine.
     :param name: the sequence name.
@@ -121,7 +121,7 @@ def update_wt_sequence(
     :return: the updated record, or ``None`` if not found.
     """
     with get_session(engine) as session:
-        seq = session.exec(select(WildtypeSequence).where(WildtypeSequence.name == name)).first()
+        seq = session.exec(select(VariantBaseSequence).where(VariantBaseSequence.name == name)).first()
         if seq is None:
             return None
         if dna is not None:
@@ -133,16 +133,16 @@ def update_wt_sequence(
         return seq
 
 
-def delete_wt_sequence(engine: Engine, name: str) -> bool:
+def delete_variant_base_sequence(engine: Engine, name: str) -> bool:
     """
-    Delete a WT sequence by name.
+    Delete a Variant base sequence by name.
 
     :param engine: the database engine.
     :param name: the sequence name.
     :return: ``True`` if a row was deleted.
     """
     with get_session(engine) as session:
-        seq = session.exec(select(WildtypeSequence).where(WildtypeSequence.name == name)).first()
+        seq = session.exec(select(VariantBaseSequence).where(VariantBaseSequence.name == name)).first()
         if seq is None:
             return False
         session.delete(seq)
@@ -151,7 +151,7 @@ def delete_wt_sequence(engine: Engine, name: str) -> bool:
 
 def push_undo(engine: Engine, state: dict[str, tuple[str | None, str | None]]) -> None:
     """
-    Push a WT-sequence snapshot onto the in-memory undo stack.
+    Push a Variant base-sequence snapshot onto the in-memory undo stack.
 
     :param engine: the database engine.
     :param state: the snapshot (name → (dna, protein)) to push.
@@ -161,7 +161,7 @@ def push_undo(engine: Engine, state: dict[str, tuple[str | None, str | None]]) -
 
 def apply_undo(engine: Engine) -> dict[str, tuple[str | None, str | None]] | None:
     """
-    Pop and restore the most recent WT-sequence snapshot.
+    Pop and restore the most recent Variant base-sequence snapshot.
 
     :param engine: the database engine.
     :return: the restored snapshot, or ``None`` if the stack is empty.
@@ -170,9 +170,9 @@ def apply_undo(engine: Engine) -> dict[str, tuple[str | None, str | None]] | Non
         return None
     state = _undo_stack.pop()
     with get_session(engine) as session:
-        for seq in session.exec(select(WildtypeSequence)).all():
+        for seq in session.exec(select(VariantBaseSequence)).all():
             session.delete(seq)
         session.flush()
         for name, (dna, protein) in state.items():
-            session.add(WildtypeSequence(name=name, dna=dna, protein=protein))
+            session.add(VariantBaseSequence(name=name, dna=dna, protein=protein))
     return state

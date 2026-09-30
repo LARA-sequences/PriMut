@@ -17,7 +17,7 @@ LINK_SCHEME = "primut"
 GENERAL_INTRO: str = """
 <h2>What is PriMut?</h2>
 <p><b>PriMut</b> is a <i>site-directed mutagenesis (SDM) planner</i>. You describe
-a wild-type sequence and the mutations you want to introduce; PriMut then designs
+a variant base sequence and the mutations you want to introduce; PriMut then designs
 the primers, works out an efficient build order, and generates a complete,
 lab-ready protocol (HTML, PDF, and JSON).</p>
 <p>The modules are organised as a guided workflow. The links below jump between
@@ -26,7 +26,7 @@ them.</p>
 <ul>
 <li><a href="primut://InputPage">New Project</a> &mdash; paste/upload the sequence, pick mutations</li>
 <li><a href="primut://DatabankPage">Variant Databank</a> &mdash; browse and manage saved variants</li>
-<li><a href="primut://WtProteinPage">Wildtype Protein</a> &mdash; view the wild-type protein</li>
+<li><a href="primut://VariantBaseProteinPage">Variant base Protein</a> &mdash; view the variant base protein</li>
 <li><a href="primut://ProtocolPage">Protocol Results</a> &mdash; the final build protocol</li>
 <li><a href="primut://PrimerPage">Primer</a> &mdash; the designed primer pairs</li>
 <li><a href="primut://MutationFailurePage">Mutagenesis Review</a> &mdash; correct a failed workflow from sequencing</li>
@@ -54,9 +54,9 @@ resulting mutation is added to the current variant.</p>
 <code>N123G,L58A</code>. Picking mutations in the sequence view appends them to
 the last (current) line; press <b>New variant</b> to start a line for another
 variant.</p>
-<p>Or <b>extract them automatically</b>: choose a wild-type sequence (from the
+<p>Or <b>extract them automatically</b>: choose a variant base sequence (from the
 box or the database) and a variant protein FASTA, then press
-<b>Extract &amp; add</b>. PriMut aligns each variant against the WT and appends
+<b>Extract &amp; add</b>. PriMut aligns each variant against the Variant base and appends
 the detected mutations to the list, one variant per line. The sequence can also
 be fetched from <b>UniParc</b> as well as PDB / UniProt.</p>
 <p>The <b>Variant prefix</b> defaults to the entered <b>PDB code</b> or
@@ -93,9 +93,9 @@ variant label and its set of mutations.</p>
 previously-planned workflow after sequencing reveals a missing mutation, re-using
 what is already available.</p>
 """,
-    "WtProteinPage": """
-<h1>Wildtype Protein</h1>
-<p>Shows the wild-type protein translated from the DNA template in
+    "VariantBaseProteinPage": """
+<h1>Variant base Protein</h1>
+<p>Shows the variant base protein translated from the DNA template in
 <a href="primut://InputPage">New Project</a>. This is the reference sequence your
 mutations are defined against (positions are 1-based, protein coordinates).</p>
 <p>Compare it with the variants in the
@@ -163,7 +163,7 @@ _FALLBACK: str = """
 PAGE_HELP_TITLE: dict[str, str] = {
     "InputPage": "New Project",
     "DatabankPage": "Variant Databank",
-    "WtProteinPage": "Wildtype Protein",
+    "VariantBaseProteinPage": "Variant base Protein",
     "ProtocolPage": "Protocol Results",
     "PrimerPage": "Primer",
     "MutationFailurePage": "Mutagenesis Review",

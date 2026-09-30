@@ -1,7 +1,7 @@
 """
 High-level operations on saved mutagenesis workflows (SQLModel-backed).
 
-A *workflow* captures the complete input of a run (the wild-type sequence and
+A *workflow* captures the complete input of a run (the variant base sequence and
 its PDB/UniProt provenance, the target mutations, and the parameters) together
 with the generated :class:`~primut.protocol_model.Protocol` (serialised as JSON)
 and the rendered HTML. Workflows are persisted in SQLite so a run can be
@@ -101,8 +101,8 @@ def save_workflow(
 
     :param engine: the database engine.
     :param name: the unique workflow name.
-    :param dna: the wild-type DNA sequence.
-    :param protein: the wild-type protein sequence (may differ from ``dna``).
+    :param dna: the variant base DNA sequence.
+    :param protein: the variant base protein sequence (may differ from ``dna``).
     :param pdb_code: the PDB identifier the sequence was fetched from, if any.
     :param uniprot_accession: the UniProt accession the sequence was fetched from.
     :param mutations: the target mutations (one variant per line, comma-separated).

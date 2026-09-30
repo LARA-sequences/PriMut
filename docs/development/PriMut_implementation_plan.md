@@ -14,11 +14,11 @@ The plan is organised into **ten phases**, each with concrete tasks, deliverable
 
 | Decision | Rationale |
 |---|---|
-| **Strict layering: core → protocol → io → gui** | The core (sequence math, primer design, build-order optimisation) is pure Python with no I/O and no GUI. It delegates generic bioinformatics tasks to `biopython` and Tm to `primer3-py`. The protocol layer is a serialisable `pydantic` data model + exporters. The I/O layer handles persistence: **SQLite via the `SQLModel` ORM** for the variant databank + WT store, file-based CSV/TXT/JSON for primers. The GUI layer is thin presentation. |
+| **Strict layering: core → protocol → io → gui** | The core (sequence math, primer design, build-order optimisation) is pure Python with no I/O and no GUI. It delegates generic bioinformatics tasks to `biopython` and Tm to `primer3-py`. The protocol layer is a serialisable `pydantic` data model + exporters. The I/O layer handles persistence: **SQLite via the `SQLModel` ORM** for the variant databank + Variant base store, file-based CSV/TXT/JSON for primers. The GUI layer is thin presentation. |
 | **Protocol model is the single source of truth** | HTML, PDF, and JSON are all rendered from the same `Protocol` pydantic dataclass. This guarantees cross-format consistency. |
 | **Reuse established bioinformatics packages** | `biopython` for sequence I/O, translation, reverse complement, GC content, and pairwise alignment. `primer3-py` for Tm. PriMut adds no bespoke implementation of a generic task. This keeps the core small, correct, and fast (compiled backends). |
 | **`pydantic` dataclasses for all boundary data structures** | `PrimerSet`, `SLiCEPrimer`, `Protocol`, `Variant`, `ProtocolStep`, `ExportResult`, and all I/O structures are `pydantic` dataclasses — validated at construction, type-safe, and serialisable to/from JSON with `model_dump()` / `model_validate_json()`. |
-| **`SQLModel` ORM for the database** | The variant databank + WT store are `SQLModel` table models (Pydantic + SQLAlchemy), not raw `sqlite3` calls. Rows are validated Pydantic instances; queries use the typed SQLAlchemy query builder; the engine is SQLite. |
+| **`SQLModel` ORM for the database** | The variant databank + Variant base store are `SQLModel` table models (Pydantic + SQLAlchemy), not raw `sqlite3` calls. Rows are validated Pydantic instances; queries use the typed SQLAlchemy query builder; the engine is SQLite. |
 | **PyCrucible + `uv` for packaging** | Standalone executables are built with the PyCrucible framework driven by `uv`. No manual PyInstaller `.spec` file. The compiled extensions of `biopython`, `primer3-py`, and `pydantic` are collected automatically. |
 | **`mypy` strict mode, `ruff` linting** | Enforced in CI. The plan includes explicit typing tasks for every new module. |
 
@@ -40,7 +40,7 @@ src/primut/
 │   ├── build_order.py       # BuildOrderPlanner: greedy build-order optimisation  [pure Python]
 │   ├── correction.py        # Correction workflow: missing-mutation detection + re-iteration pathway  [pure Python]
 │   ├── alignment.py         # Pairwise alignment + mutation extraction from FASTA  [biopython]
-│   ├── variant_sequence.py  # Build variant protein sequences (WT translate + apply mutations) for the alignment  [pure Python]
+│   ├── variant_sequence.py  # Build variant protein sequences (Variant base translate + apply mutations) for the alignment  [pure Python]
 │   ├── vector_map.py        # Plasmid/vector parsing (Biopython) + circular flanking DNA + insertion template  [biopython]
 │   ├── graph_svg.py         # Strategy diagrams (primer design, build-order DAG, SLiCE) as pure SVG strings  [pure Python]
 │   └── config.py            # ConfigManager: persistent key-value settings  [pydantic]
@@ -56,9 +56,9 @@ src/primut/
 │   ├── __init__.py
 │   ├── primer_io.py         # Primer CSV/TXT/JSON read/write, SLiCE CSV  [pydantic]
 │   ├── output_naming.py     # Output file names: `YYYYMMDD_<prefix>_<base>` date+prefix  [pure Python]
-│   ├── db.py                # SQLModel engine + table models (Variant, WildtypeSequence, Workflow) + ALTER TABLE migration  [SQLModel]
+│   ├── db.py                # SQLModel engine + table models (Variant, VariantBaseSequence, Workflow) + ALTER TABLE migration  [SQLModel]
 │   ├── databank_io.py       # Variant databank: SQLModel queries + undo  [SQLModel]
-│   ├── wt_io.py             # Wildtype sequence store (incl. PDB/UniProt provenance): SQLModel queries + undo  [SQLModel]
+│   ├── variant_base_io.py     # Variant base sequence store (incl. PDB/UniProt provenance): SQLModel queries + undo  [SQLModel]
 │   ├── workflow_io.py       # Saved workflows: save/load/list/delete + recallable payload  [SQLModel]
 │   └── fasta.py             # FASTA parser  [biopython SeqIO]
 │
@@ -82,7 +82,7 @@ src/primut/
 │   │   ├── selection_page.py    # Home: intro, strategy SVGs, recent-workflow recall
 │   │   ├── input_page.py    # New Project: DNA, mutations, PDB/UniProt provenance, parameters, workflow trigger + saved workflows
 │   │   ├── databank_page.py # Variant Databank: project list, variant alignment, search, edit, delete
-│   │   ├── wt_protein_page.py   # Wildtype Protein display
+│   │   ├── wt_protein_page.py   # Variant base Protein display
 │   │   ├── variant_protein_page.py  # Variant Protein display
 │   │   ├── protocol_page.py   # Protocol Results: in-window HTML view (WebEngine/QTextBrowser) + text summary + export
 │   │   ├── primer_page.py     # Primer list display + editor
@@ -163,7 +163,7 @@ src/primut/
 
 ### 1.4 `src/primut/core/mutation.py`
 
-**Responsibility:** Mutation string parsing, validation against a WT sequence, mutation grouping (merge close mutations), splitting (max nt changes).
+**Responsibility:** Mutation string parsing, validation against a Variant base sequence, mutation grouping (merge close mutations), splitting (max nt changes).
 
 **Functions:**
 
@@ -174,7 +174,7 @@ src/primut/
 | `natural_sort_key(text: str) -> list[str | int]` | | Alphanumeric sort key. |
 | `normalize_mutations(mutations: list[str]) -> list[str]` | | Sort by position. |
 | `variant_key(mutations: list[str]) -> str` | | Canonical, order-insensitive key. |
-| `validate_mutation(mut: str, wt_aa: str) -> None` | | Raise `ValueError` if mutation's original AA ≠ WT AA. |
+| `validate_mutation(mut: str, wt_aa: str) -> None` | | Raise `ValueError` if mutation's original AA ≠ Variant base AA. |
 | `merge_close_mutations(mutations: list[tuple[str,int,str]], max_dist_nt: int = 21) -> list[list[tuple[str,int,str]]]` | | Group mutations within `max_dist_nt` nt. |
 | `count_nt_changes(wt_seq: str, mutations: list[tuple[str,int,str]], flank: int) -> int` | | Count nucleotide differences after applying mutations. |
 | `split_by_max_nt_changes(wt_seq: str, group: list[tuple[str,int,str]], max_nt: int = 6, flank: int = 30) -> list[list[tuple[str,int,str]]]` | | Split a merged group so each sub-group ≤ `max_nt` changes. |
@@ -183,7 +183,7 @@ src/primut/
 
 - `parse_mutation` uses `re.match(r'([A-Z])(\d+)([A-Z])', ...)` — same as legacy.
 - `merge_close_mutations` sorts by position, then greedy-groups where `(pos_next - pos_prev) * 3 <= max_dist_nt`.
-- `count_nt_changes` applies mutations to a copy of the WT sequence (using `aa_to_codons` to pick the minimal-diff codon) and counts differences.
+- `count_nt_changes` applies mutations to a copy of the Variant base sequence (using `aa_to_codons` to pick the minimal-diff codon) and counts differences.
 - `split_by_max_nt_changes` iteratively adds mutations to the current sub-group; if the nt-change count exceeds `max_nt`, start a new sub-group.
 
 **Acceptance criteria:**
@@ -217,11 +217,11 @@ src/primut/
 
 ### 1.5a `src/primut/core/variant_sequence.py`
 
-**Responsibility:** Pure logic that builds each variant's protein sequence for the databank alignment. All variants in a project share one wild-type template and differ only by point mutations, so they are aligned column-for-column (no aligner needed).
+**Responsibility:** Pure logic that builds each variant's protein sequence for the databank alignment. All variants in a project share one variant base template and differ only by point mutations, so they are aligned column-for-column (no aligner needed).
 
 | Function | Signature | Notes |
 |---|---|---|
-| `wt_protein(dna: str, table: int = 11) -> str` | | Translate the full WT template (flanks + CDS + stop) to one-letter protein. |
+| `wt_protein(dna: str, table: int = 11) -> str` | | Translate the full Variant base template (flanks + CDS + stop) to one-letter protein. |
 | `apply_mutations_to_protein(wt_protein: str, mutations: str, flank_size_bases: int = 30) -> str` | | Map 1-based coding positions to full-length protein indices (`position - 1 + flank_codons`) and substitute; ignores unparseable / out-of-range mutations. |
 | `variant_protein(dna: str, mutations: str, table: int = 11) -> str` | | `apply_mutations_to_protein(wt_protein(dna, table), mutations)`. |
 
@@ -545,7 +545,7 @@ class BuildOrderPlanner:
 - [ ] 20-variant example from spec §4.1: 46 reactions (not 80)
 - [ ] Databank reuse: existing variants are detected and excluded from planning
 - [ ] Databank subset: existing variant that is a subset of a target is used as starting template
-- [ ] `skip_databank=True`: all variants built from WT
+- [ ] `skip_databank=True`: all variants built from Variant base
 - [ ] `max_mutations_per_step=2`: batches of 2 primer groups per step
 - [ ] Labels are assigned sequentially with zero-padded numbers
 - [ ] `Protocol` output is correct and serialisable
@@ -562,8 +562,8 @@ class BuildOrderPlanner:
 - `CorrectionPlan` — a dataclass holding the intended/obtained/missing mutation sets, the obtained product's DNA (`template_dna`), the primer sets for the missing mutations, and the correction `Protocol`.
 - `plan_correction(intended_label, intended_mutations, obtained_mutations, wt_dna, *, variant_prefix=None, max_mutations_per_step=1, mode="standard", flank_size_bases=30) -> CorrectionPlan`:
   1. Compute `missing = intended − obtained`; if empty, return `needs_correction=False`.
-  2. Build the **obtained product's DNA** = `apply_mutations(wt_dna, obtained)` (the WT template with the obtained mutations applied) — the sequence physically present.
-  3. Design primers for the **missing** mutations **relative to the obtained product** via `PrimerGenerator` (so the primers anneal to the obtained sequence, not the WT).
+  2. Build the **obtained product's DNA** = `apply_mutations(wt_dna, obtained)` (the Variant base template with the obtained mutations applied) — the sequence physically present.
+  3. Design primers for the **missing** mutations **relative to the obtained product** via `PrimerGenerator` (so the primers anneal to the obtained sequence, not the Variant base).
   4. Build the correction `Protocol` via `BuildOrderPlanner` with the obtained variant as the existing template and the intended set as the target, yielding a minimal `obtained → intended` pathway.
 - `correction_constructs(plan) -> list[tuple[str, list[str]]]` — the new corrected products (the protocol's `all_variants`, e.g. `V-01-fix-01`), excluding the obtained base. Storing these in the databank is what makes the correction re-iteratable.
 - The DNA is the single source of truth; amino-acid coordinates only identify the missing mutations.
@@ -674,7 +674,7 @@ Port the existing `src/PriMut_old/tests/test_protocol.py` to `tests/test_protoco
 
 ## Phase 5 — I/O Layer
 
-**Goal:** Implement persistence for primers (file-based CSV/TXT/JSON), variant databank + wildtype sequences (SQLite via the `SQLModel` ORM), and FASTA parsing. `SQLModel` (a thin layer over Pydantic + SQLAlchemy) is the only new dependency in this phase; the SQLite backend is the stdlib `sqlite3` (no database server).
+**Goal:** Implement persistence for primers (file-based CSV/TXT/JSON), variant databank + variant base sequences (SQLite via the `SQLModel` ORM), and FASTA parsing. `SQLModel` (a thin layer over Pydantic + SQLAlchemy) is the only new dependency in this phase; the SQLite backend is the stdlib `sqlite3` (no database server).
 
 ### 5.1 `src/primut/io/primer_io.py`
 
@@ -722,15 +722,15 @@ class _RecordBase(SQLModel):
     modified_at: datetime | None = None
 
 class Variant(_RecordBase, SQLModel, table=True):
-    """One constructed mutant in the databank (derived from a wild-type)."""
+    """One constructed mutant in the databank (derived from a variant base)."""
     label: str = Field(unique=True, index=True)      # e.g. "3FCR-4M-001"
     mutations: str = Field(default="", index=True)    # comma-separated, e.g. "N123G, P18A"
     dna: str | None = None
-    wt_label: str | None = None                       # -> WildtypeSequence.name
+    variant_base_label: str | None = None             # -> VariantBaseSequence.name
     project: str | None = Field(default=None, index=True)  # project name (New Project)
 
-class WildtypeSequence(_RecordBase, SQLModel, table=True):
-    """A stored wild-type (template) DNA sequence — the reference frame."""
+class VariantBaseSequence(_RecordBase, SQLModel, table=True):
+    """A stored variant base (template) DNA sequence — the reference frame."""
     name: str = Field(unique=True, index=True)        # e.g. "3FCR_WT"
     dna: str
     protein: str | None = None
@@ -767,15 +767,15 @@ def get_session(engine: Engine) -> Iterator[Session]:
         yield session
 ```
 
-**Why two models, not one:** `WildtypeSequence` (a *template* — the reference frame) and `Variant` (a *constructed mutant* derived from a template) are distinct entities. A `Variant` points **at** its template via `wt_label → WildtypeSequence.name`. Merging them into one table with a `kind` discriminator would force NULL `mutations` on every WT row, NULL `protein` on most variants, and turn the WT→variant reference into a same-table self-join — more coupling for no benefit. The shared `_RecordBase` keeps the common `id`/`created_at`/`modified_at` fields DRY.
+**Why two models, not one:** `VariantBaseSequence` (a *template* — the reference frame) and `Variant` (a *constructed mutant* derived from a template) are distinct entities. A `Variant` points **at** its template via `variant_base_label → VariantBaseSequence.name`. Merging them into one table with a `kind` discriminator would force NULL `mutations` on every Variant base row, NULL `protein` on most variants, and turn the Variant base→variant reference into a same-table self-join — more coupling for no benefit. The shared `_RecordBase` keeps the common `id`/`created_at`/`modified_at` fields DRY.
 
 **Implementation details:**
-- The `Variant`, `WildtypeSequence`, and `Workflow` classes (extending the non-table `_RecordBase`) are the single source of truth for the schema — tables, columns, indexes, and uniqueness constraints are derived from them (no hand-written DDL).
+- The `Variant`, `VariantBaseSequence`, and `Workflow` classes (extending the non-table `_RecordBase`) are the single source of truth for the schema — tables, columns, indexes, and uniqueness constraints are derived from them (no hand-written DDL).
 - Each class is simultaneously a SQLAlchemy model and a Pydantic model, so rows are validated on read and type-safe throughout.
 - The engine is created once at app startup (via `get_engine()`) and shared across pages; `get_session()` opens a short-lived transactional `Session` per operation.
 - The database file is `primut.db` (default location `~/.primut/primut.db`, or a project-specific path passed by the GUI, or the **`PRIMUT_DB_PATH`** environment variable — `_default_db_path()` checks the override first; the test-suite sets it per session).
-- **Provenance:** `WildtypeSequence` and `Workflow` both carry `pdb_code` / `uniprot_accession` (indexed, nullable) so every stored sequence and every saved run records its template source (spec §2.3, §5).
-- **Forward migration (`_ensure_columns`):** SQLite's `create_all` creates missing tables but never adds columns, so `get_engine()` runs a lightweight migration after the bootstrap: for each table in a small `_MIGRATIONS` mapping (currently `WildtypeSequence → pdb_code, uniprot_accession`), it compares `PRAGMA table_info` against the model and issues `ALTER TABLE … ADD COLUMN` for any missing column, inside one `engine.begin()` transaction. New tables (`workflow`) need no migration — `create_all` makes them. Verified against a pre-migration database file.
+- **Provenance:** `VariantBaseSequence` and `Workflow` both carry `pdb_code` / `uniprot_accession` (indexed, nullable) so every stored sequence and every saved run records its template source (spec §2.3, §5).
+- **Forward migration (`_ensure_columns`):** SQLite's `create_all` creates missing tables but never adds columns, so `get_engine()` runs a lightweight migration after the bootstrap: for each table in a small `_MIGRATIONS` mapping (currently `VariantBaseSequence → pdb_code, uniprot_accession`), it compares `PRAGMA table_info` against the model and issues `ALTER TABLE … ADD COLUMN` for any missing column, inside one `engine.begin()` transaction. New tables (`workflow`) need no migration — `create_all` makes them. Verified against a pre-migration database file.
 - No WAL pragma needed: SQLModel/SQLAlchemy manages transactions; the GUI is single-writer.
 
 ### 5.3 `src/primut/io/databank_io.py`
@@ -785,7 +785,7 @@ def get_session(engine: Engine) -> Iterator[Session]:
 | Function | Signature | Notes |
 |---|---|---|
 | `load_databank(engine: Engine) -> dict[str, str]` | | `label → mutation_string`. `select(Variant).order_by(Variant.label)`. |
-| `add_variant(engine: Engine, label: str, mutations: str, dna: str \| None = None, wt_label: str \| None = None, project: str \| None = None) -> Variant` | | Single insert (`session.add` + `commit`). |
+| `add_variant(engine: Engine, label: str, mutations: str, dna: str \| None = None, variant_base_label: str \| None = None, project: str \| None = None) -> Variant` | | Single insert (`session.add` + `commit`). |
 | `update_variant(engine: Engine, label: str, mutations: str \| None = None, dna: str \| None = None, project: str \| None = None) -> Variant \| None` | | Single update (`modified_at` set); `project` only applied when non-None. |
 | `delete_variants(engine: Engine, labels: list[str]) -> None` | | Batch delete. |
 | `get_variant(engine: Engine, label: str) -> Variant \| None` | | `select(Variant).where(Variant.label == label)`. |
@@ -795,17 +795,17 @@ def get_session(engine: Engine) -> Iterator[Session]:
 | `push_undo(engine: Engine, undo_stack: list) -> None` | | Snapshot affected rows onto the in-memory undo stack before a mutation. |
 | `apply_undo(undo_stack: list) -> bool` | | Pop the last snapshot and revert via the ORM. |
 
-### 5.4 `src/primut/io/wt_io.py`
+### 5.4 `src/primut/io/variant_base_io.py`
 
-**Responsibility:** Wildtype sequence store queries and undo support, built on the `WildtypeSequence` SQLModel.
+**Responsibility:** Variant base sequence store queries and undo support, built on the `VariantBaseSequence` SQLModel.
 
 | Function | Signature | Notes |
 |---|---|---|
-| `load_wt_sequences(engine: Engine) -> dict[str, str]` | | `name → DNA_sequence`. `select(WildtypeSequence).order_by(WildtypeSequence.name)`. |
-| `add_wt_sequence(engine: Engine, name: str, dna: str, protein: str \| None = None) -> WildtypeSequence` | | Single insert. |
+| `load_wt_sequences(engine: Engine) -> dict[str, str]` | | `name → DNA_sequence`. `select(VariantBaseSequence).order_by(VariantBaseSequence.name)`. |
+| `add_wt_sequence(engine: Engine, name: str, dna: str, protein: str \| None = None) -> VariantBaseSequence` | | Single insert. |
 | `update_wt_sequence(engine: Engine, name: str, dna: str \| None = None, protein: str \| None = None) -> None` | | Single update. |
 | `delete_wt_sequence(engine: Engine, name: str) -> None` | | Single delete. |
-| `get_wt_sequence(engine: Engine, name: str) -> WildtypeSequence \| None` | | `select(WildtypeSequence).where(WildtypeSequence.name == name)`. |
+| `get_wt_sequence(engine: Engine, name: str) -> VariantBaseSequence \| None` | | `select(VariantBaseSequence).where(VariantBaseSequence.name == name)`. |
 | `push_undo(engine: Engine, undo_stack: list) -> None` | | Snapshot before a mutation. |
 | `apply_undo(undo_stack: list) -> bool` | | Revert via the ORM. |
 
@@ -823,7 +823,7 @@ def get_session(engine: Engine) -> Iterator[Session]:
 
 | Function | Signature | Notes |
 |---|---|---|
-| `migrate_from_json(engine: Engine, protocols_dir: Path) -> int` | | If `primut.db` is empty but `variant_databank.json` exists, read the JSON and insert each entry as a `Variant` (and WT sequences as `WildtypeSequence`) via the ORM. Returns the number of migrated entries. Keeps the JSON file as a backup (renamed to `variant_databank.json.bak`). |
+| `migrate_from_json(engine: Engine, protocols_dir: Path) -> int` | | If `primut.db` is empty but `variant_databank.json` exists, read the JSON and insert each entry as a `Variant` (and Variant base sequences as `VariantBaseSequence`) via the ORM. Returns the number of migrated entries. Keeps the JSON file as a backup (renamed to `variant_databank.json.bak`). |
 
 - Called automatically at app startup if the `variants` table is empty and a legacy JSON exists.
 - The user is notified via a status message: "Migrated N variants from legacy JSON format."
@@ -849,7 +849,7 @@ The GUI auto-names a run `<prefix-with-dashes> <YYYYmmdd-HHMMSS>` (uniquified vi
 - `tests/test_primer_io.py`
 - `tests/test_db.py` — SQLModel schema bootstrap, CRUD, session lifecycle (use an in-memory SQLite engine: `sqlite://` or `sqlite:///:memory:`)
 - `tests/test_databank_io.py`
-- `tests/test_wt_io.py`
+- `tests/test_variant_base_io.py`
 - `tests/test_fasta.py`
 - `tests/test_migration.py` — legacy JSON → SQLModel migration
 - `tests/test_workflow_persistence.py` — workflow save/load/list/delete round-trips, provenance columns, protocol-JSON round-trip, corrupt-JSON tolerance, old-schema `ALTER TABLE` migration, `PRIMUT_DB_PATH` override
@@ -956,7 +956,7 @@ def colorblind_safe(scheme: ColorScheme) -> bool:
 
 **`alignment_colors.py` (pure logic, no Qt):** defines the `AlignmentColorScheme` enum — `RESIDUE` ("Residue (classic)"), `HYDROPHOBIC`, `CVD_SAFE` ("Colourblind-safe"), `CONSERVATION`, `MONOCHROME` — reusing the residue palettes from `residue_colors.py` for the per-residue schemes. `conservation_color(distinct, total)` interpolates a blue→amber gradient by how many distinct residues a column has; `get_alignment_color(residue, scheme, *, distinct, total)` returns the cell colour (conservation ignores the residue), and `alignment_text_color(...)` picks black/white by luminance. Helpers: `all_alignment_schemes()`, `alignment_scheme_display_name()`, `alignment_scheme_is_cvd_safe()`, `parse_alignment_scheme()`.
 
-**`alignment_view.py` (`AlignmentView(QWidget)`):** a very performant Qt 6 alignment grid. The whole coloured grid (header, label column, one cell per residue) is rendered **once** into a `QPixmap` cache and blitted in `paintEvent`; `sizeHint` returns the full grid size so a wrapping `QScrollArea` gives 2-D scrolling. Public API: `set_alignment(rows, scheme, palette, *, dna_rows=None)`, `set_scheme(scheme)`, `set_palette(palette)`, `clear_selection()`, `selected_positions()`, `has_selection()`, `num_columns()`, `num_rows()`, `mode()`, `set_mode("protein"|"dna")`, `toggle_mode()`, `dna_available()`. The view shows the full **protein** sequence by default and toggles to the full **DNA** sequence when `dna_rows` is supplied (the DNA/Protein button on the Databank page drives `toggle_mode`). A column where the variants disagree with the WT backbone (a mutation site) is drawn with a **red frame** around each of its cells. Hovering a cell shows a tooltip with the residue, its 1-based position, and (in protein mode) the DNA codon that encodes it. Column selection: a plain **click adds** the column (previously selected columns stay highlighted; re-clicking removes it), Ctrl/⌘ toggles one, Shift selects a range — the unselected columns are de-emphasised by a semi-transparent neutral wash (letters stay visible, hue removed) plus an accent ring on the selected columns, so a selection is a cheap overlay repaint, not a re-render. Cell labels are always drawn, so nothing relies on colour alone.
+**`alignment_view.py` (`AlignmentView(QWidget)`):** a very performant Qt 6 alignment grid. The whole coloured grid (header, label column, one cell per residue) is rendered **once** into a `QPixmap` cache and blitted in `paintEvent`; `sizeHint` returns the full grid size so a wrapping `QScrollArea` gives 2-D scrolling. Public API: `set_alignment(rows, scheme, palette, *, dna_rows=None)`, `set_scheme(scheme)`, `set_palette(palette)`, `clear_selection()`, `selected_positions()`, `has_selection()`, `num_columns()`, `num_rows()`, `mode()`, `set_mode("protein"|"dna")`, `toggle_mode()`, `dna_available()`. The view shows the full **protein** sequence by default and toggles to the full **DNA** sequence when `dna_rows` is supplied (the DNA/Protein button on the Databank page drives `toggle_mode`). A column where the variants disagree with the Variant base backbone (a mutation site) is drawn with a **red frame** around each of its cells. Hovering a cell shows a tooltip with the residue, its 1-based position, and (in protein mode) the DNA codon that encodes it. Column selection: a plain **click adds** the column (previously selected columns stay highlighted; re-clicking removes it), Ctrl/⌘ toggles one, Shift selects a range — the unselected columns are de-emphasised by a semi-transparent neutral wash (letters stay visible, hue removed) plus an accent ring on the selected columns, so a selection is a cheap overlay repaint, not a re-render. Cell labels are always drawn, so nothing relies on colour alone.
 
 ### 6.3 `src/primut/gui/app.py`
 
@@ -979,7 +979,7 @@ class MutagenesisApp(QMainWindow):
 ```
 
 **Navigation:**
-- Left sidebar (`QFrame`) with nav buttons: Home, New Project, Variant Databank, Wildtype Protein, Protocol Results, Primer, Mutation Extractor, Mutation Eraser, SLiCE Designer, Settings
+- Left sidebar (`QFrame`) with nav buttons: Home, New Project, Variant Databank, Variant base Protein, Protocol Results, Primer, Mutation Extractor, Mutation Eraser, SLiCE Designer, Settings
 - Right container is a `QStackedWidget`; `show_frame(name)` switches the visible page and highlights the nav button.
 - Bottom `QStatusBar` shows progress messages.
 
@@ -1038,8 +1038,8 @@ def main(argv: list[str] | None = None) -> int:
 
 - A welcome heading and a one-paragraph overview of what PriMut does.
 - **Graphical visualisations of the design/assembly strategies** rendered as inline SVG in a consistent, publication-inspired molecular-biology style (inspired by Wikipedia / NEB and the SLiCE and Gibson assembly literature):
-  - *Primer design* — a double-stranded WT template with Watson–Crick base-pair rungs (A–T, G–C) and 5′/3′ labels, with a forward and a reverse primer whose 5′ ends introduce the mutation and whose 3′ ends extend across the site (Kunkel-style overlap-extension SDM).
-  - *Build order* — a directed acyclic graph (DAG): WT start → shared intermediate (dashed = built once, reused) → final targets, with each edge labelled by the mutation(s) added in that reaction.
+  - *Primer design* — a double-stranded Variant base template with Watson–Crick base-pair rungs (A–T, G–C) and 5′/3′ labels, with a forward and a reverse primer whose 5′ ends introduce the mutation and whose 3′ ends extend across the site (Kunkel-style overlap-extension SDM).
+  - *Build order* — a directed acyclic graph (DAG): Variant base start → shared intermediate (dashed = built once, reused) → final targets, with each edge labelled by the mutation(s) added in that reaction.
   - *SLiCE / Gibson assembly* — two fragments with complementary overlapping ends that anneal and are ligated into a continuous product, plus a circular (plasmid) ring assembly.
   - The SVG is generated by the pure, GUI-free module `primut.core.graph_svg` (no I/O, trivially unit-testable). Each diagram pairs a shape, a line style, and a text label — never colour alone — so it stays legible under the colourblind-safe palettes and readable by a molecular-biology student.
   - The SVG is rasterised for display by Qt's native `QSvgRenderer` (no external rasteriser required), so it works on every platform.
@@ -1052,7 +1052,7 @@ def main(argv: list[str] | None = None) -> int:
 **State:**
 - `output_dir: str` — the output directory, persisted via `ConfigManager`
 - `engine: Engine` — SQLModel engine (created at startup via `get_engine()`, shared across pages; a `Session` is opened per operation)
-- `undo_stack: list` — for databank/WT undo (in-memory, not persisted)
+- `undo_stack: list` — for databank/Variant base undo (in-memory, not persisted)
 - `modified_variants: set[str]`, `repair_variants: set[str]` — for highlighting (border style + badge, not colour alone)
 - `config_manager: ConfigManager`
 - `color_scheme: ColorScheme` — current scheme, persisted in `ConfigManager`
@@ -1109,7 +1109,7 @@ Every selection is saved to `ConfigManager` on change and applied live (the alig
 def _run_workflow(self) -> None:
     # 1. Validate inputs (DNA, mutations format)
     # 2. Create PrimerGenerator, validate sequence
-    # 3. Parse mutations, validate against WT
+    # 3. Parse mutations, validate against Variant base
     # 4. Generate primers per variant (deduplicate by (fwd, rev) key)
     # 5. Save primer files (CSV, TXT, JSON)
     # 6. Create BuildOrderPlanner, plan protocol
@@ -1143,9 +1143,9 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 **Variant Databank page (project-centric).** Two views, toggled by navigation:
 
 1. **Project list (default).** Lists every distinct `variant.project` with its variant count (via `databank_io.list_projects`); unassigned variants group under *(unassigned)*. Each row is a button that opens that project.
-2. **Project detail.** A high-performance **sequence alignment** of the project's variants (`AlignmentView` in a 2-D `QScrollArea`), one row per variant, one column per residue. Rows are built from the shared WT DNA: the full **protein** (default) via `core.variant_sequence.wt_protein(dna)` + `apply_mutations_to_protein`, and the full **DNA** gene via `core.mutation.apply_mutations(wt_dna, parsed)` (WT template with each variant's codons changed). Cells are coloured by the configured **alignment colour scheme** (`alignment_colors.py`), each cell labelled with its one-letter code.
+2. **Project detail.** A high-performance **sequence alignment** of the project's variants (`AlignmentView` in a 2-D `QScrollArea`), one row per variant, one column per residue. Rows are built from the shared Variant base DNA: the full **protein** (default) via `core.variant_sequence.wt_protein(dna)` + `apply_mutations_to_protein`, and the full **DNA** gene via `core.mutation.apply_mutations(wt_dna, parsed)` (Variant base template with each variant's codons changed). Cells are coloured by the configured **alignment colour scheme** (`alignment_colors.py`), each cell labelled with its one-letter code.
    - **DNA/Protein toggle:** a **DNA/Protein** button (next to *Clear selection*) switches the alignment between the protein translation (default) and the full DNA sequence, via `AlignmentView.toggle_mode()`.
-   - **Mutation frames:** columns where the variants disagree with the WT backbone are drawn with a red frame.
+   - **Mutation frames:** columns where the variants disagree with the Variant base backbone are drawn with a red frame.
    - **Residue tooltip:** hovering a cell shows the residue, its position, and (in protein mode) its DNA codon.
    - **Column selection:** a plain click **adds** the column (previously selected columns stay highlighted; re-click removes it), Ctrl/⌘ toggles one, Shift selects a range; the unselected columns are de-emphasised (a semi-transparent neutral wash keeps the letters visible but removes most hue); **Clear selection** restores the full colour; **← All projects** returns to the project list.
    - **Performance:** the coloured grid is rendered once into a `QPixmap` cache and blitted in `paintEvent`; a selection only repaints the cheap fade/highlight overlay.
@@ -1154,9 +1154,9 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 
 ### 6.7 `src/primut/gui/pages/wt_protein_page.py`
 
-**Wildtype Protein page:**
+**Variant base Protein page:**
 
-- Display WT protein sequence (translated from DNA, flanks removed)
+- Display Variant base protein sequence (translated from DNA, flanks removed)
 - Format controls: 1-letter, 3-letter, Both, FASTA
 - Copy to clipboard
 - DNA/coding/protein length labels
@@ -1166,7 +1166,7 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 **Variant Protein page:**
 
 - Display protein sequences for selected/all databank variants
-- Apply mutations to WT protein, translate
+- Apply mutations to Variant base protein, translate
 - FASTA-style display
 - Copy all to clipboard
 
@@ -1197,7 +1197,7 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 
 **Mutation Extractor page:**
 
-- Reference sequence dropdown (from saved WT sequences)
+- Reference sequence dropdown (from saved Variant base sequences)
 - FASTA file browser
 - FASTA preview
 - Extract Mutations button → `find_mutations_from_alignment`
@@ -1217,7 +1217,7 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 
 **SLiCE Assembly Designer page:**
 
-- Plasmid sequence viewer (load from file or use WT)
+- Plasmid sequence viewer (load from file or use Variant base)
 - Fragment selection (start/end, add fragment)
 - Parameters: overlap range, Tm range, circular assembly
 - Design Primers, Validate Assembly, Export CSV, Clear All
@@ -1324,14 +1324,14 @@ def main() -> None:
 
     # primer: design primers from a template + mutations
     p_primer = subparsers.add_parser("primer", help="Design SDM primers")
-    p_primer.add_argument("--template", required=True, help="WT DNA sequence or FASTA file")
+    p_primer.add_argument("--template", required=True, help="Variant base DNA sequence or FASTA file")
     p_primer.add_argument("--mutations", required=True, help="Mutation list (e.g. 'N123G,P18A')")
     p_primer.add_argument("--output-dir", default=".", help="Output directory")
     p_primer.add_argument("--flank-size", type=int, default=30, help="Flank size in bp")
 
     # protocol: plan a mutagenesis protocol
     p_proto = subparsers.add_parser("protocol", help="Plan a mutagenesis protocol")
-    p_proto.add_argument("--template", required=True, help="WT DNA sequence or FASTA file")
+    p_proto.add_argument("--template", required=True, help="Variant base DNA sequence or FASTA file")
     p_proto.add_argument("--variants", required=True, help="Variant file (one variant per line)")
     p_proto.add_argument("--prefix", required=True, help="Variant label prefix")
     p_proto.add_argument("--output-dir", default=".", help="Output directory")

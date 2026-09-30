@@ -20,7 +20,7 @@ def test_primer_design_svg() -> None:
     assert "mutation site" in svg
     assert "Fwd primer" in svg
     assert "Rev primer" in svg
-    assert "WT template" in svg
+    assert "Variant base template" in svg
     # Duplex DNA: base-pair rungs (A/T/G/C letters) and 5'/3' direction labels.
     assert "5′" in svg and "3′" in svg
     import re
@@ -31,7 +31,7 @@ def test_primer_design_svg() -> None:
 def test_build_order_svg() -> None:
     svg = graph_svg.build_order_svg(get_palette(ColorScheme.DARK))
     _assert_well_formed(svg)
-    assert "WT (start)" in svg
+    assert "Variant base (start)" in svg
     assert "Intermediate" in svg
     assert "Variant A" in svg
     # Edges are labelled with the mutations added at each step.
