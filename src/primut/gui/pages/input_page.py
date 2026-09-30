@@ -301,7 +301,56 @@ class InputPage(ScrollableFrame):
         gene_row_lay.addWidget(find_btn)
         lay.addWidget(gene_row)
 
-        # Upload + Done row.
+        # Optional WT sequence box + the three remote fetches (PDB / UniProt /
+        # UniParc), so a known WT protein/DNA can be loaded alongside the plasmid.
+        seq_label = QLabel("Wild-type sequence (optional — load from a file or a remote database)")
+        seq_label.setStyleSheet(f"color: {palette.fg};")
+        lay.addWidget(seq_label, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._path1_dna_box = PlaceholderTextEdit(placeholder=">wt\nATGCGT…  (or paste raw DNA/RNA/protein)")
+        self._path1_dna_box.setFixedHeight(round(90 * s))
+        lay.addWidget(self._path1_dna_box)
+
+        fetch_row = QWidget()
+        fetch_row_lay = QHBoxLayout(fetch_row)
+        fetch_row_lay.setContentsMargins(0, 4, 0, 0)
+        fetch_row_lay.setSpacing(8)
+        upload_seq_btn = QPushButton("Upload Sequence")
+        upload_seq_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        upload_seq_btn.setToolTip("Load a FASTA or plain sequence file into the box above")
+        upload_seq_btn.clicked.connect(lambda: self._upload_sequence_to(self._path1_dna_box))
+        fetch_row_lay.addWidget(upload_seq_btn)
+        self._path1_pdb_edit = QLineEdit()
+        self._path1_pdb_edit.setPlaceholderText("PDB, e.g. 4HHB")
+        self._path1_pdb_edit.setFixedWidth(round(90 * s))
+        self._path1_uniprot_edit = QLineEdit()
+        self._path1_uniprot_edit.setPlaceholderText("UniProt, e.g. P68871")
+        self._path1_uniprot_edit.setFixedWidth(round(90 * s))
+        self._path1_uniparc_edit = QLineEdit()
+        self._path1_uniparc_edit.setPlaceholderText("UniParc, e.g. P68871")
+        self._path1_uniparc_edit.setFixedWidth(round(90 * s))
+        for edit in (self._path1_pdb_edit, self._path1_uniprot_edit, self._path1_uniparc_edit):
+            fetch_row_lay.addWidget(edit)
+            edit.textChanged.connect(
+                lambda _v="", e=edit: self._on_tab_identifier_changed(
+                    self._path1_pdb_edit, self._path1_uniprot_edit, self._path1_uniparc_edit
+                )
+            )
+        path1_fetch_btn = QPushButton("Fetch")
+        path1_fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        path1_fetch_btn.setToolTip("Retrieve the WT sequence from the RCSB (PDB), UniProt, or UniParc")
+        path1_fetch_btn.clicked.connect(
+            lambda: self._fetch_from_edits(
+                self._path1_pdb_edit,
+                self._path1_uniprot_edit,
+                self._path1_uniparc_edit,
+                lambda seq, name: self._load_sequence_to(self._path1_dna_box, seq, name),
+            )
+        )
+        fetch_row_lay.addWidget(path1_fetch_btn)
+        fetch_row_lay.addStretch(1)
+        lay.addWidget(fetch_row)
+
+        # Upload plasmid + Done row.
         action_row = QWidget()
         action_row_lay = QHBoxLayout(action_row)
         action_row_lay.setSpacing(8)
@@ -486,6 +535,45 @@ class InputPage(ScrollableFrame):
         refresh_ext_btn.clicked.connect(self._refresh_extract_sequences)
         ext_row_layout.addWidget(refresh_ext_btn)
         lay.addWidget(ext_row)
+
+        # Load the WT protein from a remote database (PDB / UniProt / UniParc), so a
+        # known WT can be fetched straight into the extractor's WT box.
+        self._extract_wt_box = PlaceholderTextEdit(placeholder=">wt_protein\nMKVLAN…  (or fetch from a database)")
+        self._extract_wt_box.setFixedHeight(round(90 * s))
+        lay.addWidget(self._extract_wt_box)
+
+        path3_fetch_row = QWidget()
+        path3_fetch_lay = QHBoxLayout(path3_fetch_row)
+        path3_fetch_lay.setContentsMargins(0, 4, 0, 0)
+        path3_fetch_lay.setSpacing(8)
+        path3_fetch_lay.addWidget(QLabel("Fetch WT protein:"))
+        self._path3_pdb_edit = QLineEdit()
+        self._path3_pdb_edit.setPlaceholderText("PDB, e.g. 4HHB")
+        self._path3_pdb_edit.setFixedWidth(round(90 * s))
+        self._path3_uniprot_edit = QLineEdit()
+        self._path3_uniprot_edit.setPlaceholderText("UniProt, e.g. P68871")
+        self._path3_uniprot_edit.setFixedWidth(round(90 * s))
+        self._path3_uniparc_edit = QLineEdit()
+        self._path3_uniparc_edit.setPlaceholderText("UniParc, e.g. P68871")
+        self._path3_uniparc_edit.setFixedWidth(round(90 * s))
+        for edit in (self._path3_pdb_edit, self._path3_uniprot_edit, self._path3_uniparc_edit):
+            path3_fetch_lay.addWidget(edit)
+        path3_fetch_btn = QPushButton("Fetch")
+        path3_fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        path3_fetch_btn.setToolTip(
+            "Retrieve the WT protein from the RCSB (PDB), UniProt, or UniParc into the box above."
+        )
+        path3_fetch_btn.clicked.connect(
+            lambda: self._fetch_from_edits(
+                self._path3_pdb_edit,
+                self._path3_uniprot_edit,
+                self._path3_uniparc_edit,
+                lambda seq, name: self._load_sequence_to(self._extract_wt_box, seq, name),
+            )
+        )
+        path3_fetch_lay.addWidget(path3_fetch_btn)
+        path3_fetch_lay.addStretch(1)
+        lay.addWidget(path3_fetch_row)
 
         ext_fasta_row = QWidget()
         ext_fasta_row_layout = QHBoxLayout(ext_fasta_row)
@@ -837,6 +925,15 @@ class InputPage(ScrollableFrame):
 
     def _upload_sequence(self) -> None:
         """Open a file picker and load a FASTA / plain sequence into the box."""
+        self._upload_sequence_to(self._dna_box)
+
+    def _upload_sequence_to(self, box: Any) -> None:
+        """
+        Open a file picker and load a FASTA / plain sequence into the given box.
+
+        :param box: the text box to receive the loaded sequence.
+        :return: None.
+        """
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Upload Sequence",
@@ -852,15 +949,51 @@ class InputPage(ScrollableFrame):
         except OSError as exc:
             self._status_label.setText(f"Could not read file: {exc}")
             return
-        self._apply_sequence(raw, source=f"file {Path(path).name}")
+        box.set_content(raw)
+        self._status_label.setText(f"Loaded sequence from {Path(path).name}.")
+
+    def _load_sequence_to(self, box: Any, sequence: str, name: str) -> None:
+        """
+        Load a fetched sequence into the given box (for the Path I / III fetches).
+
+        :param box: the text box to receive the sequence.
+        :param sequence: the fetched sequence text.
+        :param name: the identifier that produced it (PDB / UniProt / UniParc).
+        :return: None.
+        """
+        box.set_content(sequence)
+        self._status_label.setText(f"Loaded {name!r} into the sequence box.")
 
     def _fetch_sequence(self) -> None:
-        """Fetch a sequence from the PDB code, UniProt, or UniParc (background)."""
+        """Fetch a sequence from the Path II PDB code, UniProt, or UniParc (background)."""
+        self._fetch_from_edits(
+            self._pdb_edit,
+            self._uniprot_edit,
+            self._uniparc_edit,
+            lambda seq, name: self._apply_sequence(seq, source=name, new_sequence_name=name, keep_identifiers=True),
+        )
+
+    def _fetch_from_edits(
+        self, pdb_edit: QLineEdit, uniprot_edit: QLineEdit, uniparc_edit: QLineEdit, apply: Any
+    ) -> None:
+        """
+        Fetch a sequence from the given identifier fields (background) and apply it.
+
+        Shared by the three variant-base tabs so each can offer PDB / UniProt /
+        UniParc retrieval into its own sequence box.
+
+        :param pdb_edit: the PDB-code identifier field for this tab.
+        :param uniprot_edit: the UniProt-accession field for this tab.
+        :param uniparc_edit: the UniParc-ID field for this tab.
+        :param apply: a callable ``(sequence, name)`` invoked with the fetched
+            sequence (e.g. :meth:`_apply_sequence`).
+        :return: None.
+        """
         from primut.core.fetch import fetch_pdb_sequences, fetch_uniparc_sequence, fetch_uniprot_sequence
 
-        pdb_code = self._pdb_edit.text().strip()
-        accession = self._uniprot_edit.text().strip()
-        uniparc = self._uniparc_edit.text().strip()
+        pdb_code = pdb_edit.text().strip()
+        accession = uniprot_edit.text().strip()
+        uniparc = uniparc_edit.text().strip()
         if not pdb_code and not accession and not uniparc:
             self._status_label.setText("Enter a PDB code, a UniProt accession, or a UniParc ID first.")
             return
@@ -881,9 +1014,29 @@ class InputPage(ScrollableFrame):
         name = pdb_code or accession or uniparc
         self._app._run_in_background(
             _work,
-            lambda seq: self._apply_sequence(str(seq), source=f"{name}", new_sequence_name=name, keep_identifiers=True),
+            lambda seq: apply(str(seq), name),
             lambda exc: self._status_label.setText(f"Fetch failed: {exc}"),
         )
+
+    def _on_tab_identifier_changed(self, pdb_edit: QLineEdit, uniprot_edit: QLineEdit, uniparc_edit: QLineEdit) -> None:
+        """
+        Keep the variant prefix in sync with a tab's PDB/UniProt/UniParc ID.
+
+        :param pdb_edit: the PDB-code field for the tab.
+        :param uniprot_edit: the UniProt-accession field for the tab.
+        :param uniparc_edit: the UniParc-ID field for the tab.
+        :return: None.
+        """
+        pdb = self._sanitize_name(pdb_edit.text())
+        acc = self._sanitize_name(uniprot_edit.text())
+        up = self._sanitize_name(uniparc_edit.text())
+        desired = f"{pdb}-" if pdb else (f"{acc}-" if acc else (f"{up}-" if up else ""))
+        if desired:
+            following = self._prefix_source in ("pdb", "uniprot", "uniparc")
+            if following or not self._prefix_edit.text().strip():
+                self._set_prefix(desired, "pdb" if pdb else ("uniprot" if acc else "uniparc"))
+        elif self._prefix_source in ("pdb", "uniprot", "uniparc"):
+            self._prefix_source = None
 
     # ------------------------------------------------------------------
     # Re-use a sequence already in the database as a starting template
@@ -1230,7 +1383,14 @@ class InputPage(ScrollableFrame):
         self._extract_wt_combo.blockSignals(True)
         self._extract_wt_combo.clear()
 
-        # The sequence currently in the DNA box is the natural reference.
+        # The sequence currently in the extractor's WT box (e.g. fetched from a
+        # database) is the natural reference for this path.
+        wt_box_seq = self._extract_wt_box.get_content().strip()
+        if wt_box_seq:
+            display = "(WT protein in the box)"
+            self._extract_wt_combo.addItem(display)
+            self._extract_entries.append({"display": display, "seq": wt_box_seq})
+        # A sequence pasted into the main DNA box is also a valid reference.
         box_seq = self._dna_box.get_content().strip()
         if box_seq:
             display = "(current sequence in the box)"

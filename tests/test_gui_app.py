@@ -356,6 +356,73 @@ def test_input_page_has_three_wizard_tabs(app_instance, qapp) -> None:
     del QTabWidget
 
 
+def test_input_page_path_i_has_fetch_controls(app_instance, qapp) -> None:
+    """Path I offers a WT sequence box + the three remote fetch fields + Fetch button."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # A WT sequence box and the three identifier fields exist in Path I.
+    assert page._path1_dna_box is not None
+    assert page._path1_pdb_edit is not None
+    assert page._path1_uniprot_edit is not None
+    assert page._path1_uniparc_edit is not None
+    # Typing an identifier in Path I syncs the variant prefix (shared logic).
+    page._path1_pdb_edit.setText("4HHB")
+    qapp.processEvents()
+    assert page._prefix_edit.text().strip() == "4HHB-"
+
+
+def test_input_page_path_iii_has_fetch_controls(app_instance, qapp) -> None:
+    """Path III offers a WT-protein box + the three remote fetch fields + Fetch button."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # A WT-protein box and the three identifier fields exist in Path III.
+    assert page._extract_wt_box is not None
+    assert page._path3_pdb_edit is not None
+    assert page._path3_uniprot_edit is not None
+    assert page._path3_uniparc_edit is not None
+
+
+def test_input_page_fetch_into_path_boxes(app_instance, qapp) -> None:
+    """Loading a fetched sequence into the Path I / III boxes works (extractor reference)."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # _load_sequence_to puts the sequence into the given box (what a fetch applies).
+    page._load_sequence_to(page._path1_dna_box, "MKVLANF" * 3, "P68871")
+    qapp.processEvents()
+    assert "MKVLANF" in page._path1_dna_box.get_content()
+    page._load_sequence_to(page._extract_wt_box, "MKVLANF" * 3, "P68871")
+    qapp.processEvents()
+    assert "MKVLANF" in page._extract_wt_box.get_content()
+    # The fetched WT protein is offered as a reference in the extractor combo.
+    page._refresh_extract_sequences()
+    qapp.processEvents()
+    assert any(
+        "(WT protein in the box)" in page._extract_wt_combo.itemText(i) for i in range(page._extract_wt_combo.count())
+    )
+
+
+def test_input_page_fetch_from_edits_requires_an_id(app_instance, qapp) -> None:
+    """Fetching with all three identifier fields empty shows a hint, not an error."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._fetch_from_edits(
+        page._path1_pdb_edit,
+        page._path1_uniprot_edit,
+        page._path1_uniparc_edit,
+        lambda seq, name: None,
+    )
+    qapp.processEvents()
+    assert "Enter" in page._status_label.text() or "PDB" in page._status_label.text()
+
+
 def test_input_page_path_i_select_gene_and_done_saves_wt(app_instance, qapp) -> None:
     """Path I: upload a plasmid, select a gene, Done saves the gene CDS as a WT."""
     from primut.gui.pages.input_page import InputPage
