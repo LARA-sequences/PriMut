@@ -23,11 +23,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from primut.gui.vector_map_widget import VectorMapWidget
+from primut.gui.plasmid_map_widget import PlasmidMapWidget
 from primut.gui.widgets import PlaceholderTextEdit, ScrollableFrame, SequenceView
 
 if TYPE_CHECKING:
-    from primut.core.vector_map import Plasmid
+    from primut.core.plasmid_map import Plasmid
     from primut.gui.app import MutagenesisApp
     from primut.gui.pages.primer_page import PrimerPage
     from primut.gui.pages.protocol_page import ProtocolPage
@@ -65,9 +65,9 @@ class InputPage(ScrollableFrame):
         self._last_dna = ""  # the WT sequence currently represented in the box
         self._current_sequence_name: str | None = None  # name of that sequence
         self._prefix_source: str | None = None  # "pdb" | "uniprot" | None (manual)
-        # Vector / plasmid state for gene-insertion primer design.
-        self._plasmid: Plasmid | None = None  # parsed vector (None until uploaded)
-        self._insertion_position: int | None = None  # 0-based insertion point on the vector
+        # Plasmid state for gene-insertion primer design.
+        self._plasmid: Plasmid | None = None  # parsed plasmid (None until uploaded)
+        self._insertion_position: int | None = None  # 0-based insertion point on the plasmid
         self._build()
 
     def _build(self) -> None:
@@ -166,41 +166,41 @@ class InputPage(ScrollableFrame):
         layout.addWidget(db_seq)
         self._refresh_db_sequences()
 
-        # Vector / plasmid for gene insertion: upload a map, pick the insertion
-        # point on the zoomable circular map, and the first/last primers are
-        # designed with the real vector flanking DNA (the DNA is the single
-        # source of truth; no amino-acid sequence is used for primer design).
-        vector = QWidget()
-        vector_layout = QHBoxLayout(vector)
-        vector_layout.setContentsMargins(0, 4, 0, 0)
-        vector_layout.setSpacing(10)
-        vector_left = QWidget()
-        vector_left_layout = QVBoxLayout(vector_left)
-        vector_left_layout.setContentsMargins(0, 0, 0, 0)
-        vector_left_layout.setSpacing(6)
-        vector_title = QLabel("Vector / plasmid (gene insertion)")
-        vector_title.setStyleSheet(f"color: {palette.fg};")
-        vector_left_layout.addWidget(vector_title)
-        upload_vec_btn = QPushButton("Upload vector map")
+        # Plasmid for gene insertion: upload a map, pick the insertion point on
+        # the zoomable circular map, and the first/last primers are designed with
+        # the real plasmid flanking DNA (the DNA is the single source of truth;
+        # no amino-acid sequence is used for primer design).
+        plasmid = QWidget()
+        plasmid_layout = QHBoxLayout(plasmid)
+        plasmid_layout.setContentsMargins(0, 4, 0, 0)
+        plasmid_layout.setSpacing(10)
+        plasmid_left = QWidget()
+        plasmid_left_layout = QVBoxLayout(plasmid_left)
+        plasmid_left_layout.setContentsMargins(0, 0, 0, 0)
+        plasmid_left_layout.setSpacing(6)
+        plasmid_title = QLabel("Plasmid (gene insertion)")
+        plasmid_title.setStyleSheet(f"color: {palette.fg};")
+        plasmid_left_layout.addWidget(plasmid_title)
+        upload_vec_btn = QPushButton("Upload plasmid map")
         upload_vec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         upload_vec_btn.setToolTip(
             "Load a GenBank/EMBL/FASTA plasmid map. Its flanking DNA is used for "
             "the first and last primers of the gene-insertion design."
         )
-        upload_vec_btn.clicked.connect(self._upload_vector)
-        vector_left_layout.addWidget(upload_vec_btn)
+        upload_vec_btn.clicked.connect(self._upload_plasmid)
+        plasmid_left_layout.addWidget(upload_vec_btn)
         self._insertion_label = QLabel("Insertion point: not set")
         self._insertion_label.setStyleSheet(f"color: {palette.fg_secondary};")
         self._insertion_label.setWordWrap(True)
-        vector_left_layout.addWidget(self._insertion_label)
-        vector_left_layout.addStretch(1)
-        vector_layout.addWidget(vector_left, 1)
-        self._vector_map = VectorMapWidget()
+        plasmid_left_layout.addWidget(self._insertion_label)
+        plasmid_left_layout.addStretch(1)
+        plasmid_layout.addWidget(plasmid_left, 1)
+        self._plasmid_map = PlasmidMapWidget()
         map_size = round(240 * s)
-        self._vector_map.setFixedSize(map_size, map_size)
-        self._vector_map.position_selected.connect(self._on_insertion_selected)
-        vector_layout.addWidget(self._vector_map, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addWidget(vector)
+        self._plasmid_map.setFixedSize(map_size, map_size)
+        self._plasmid_map.position_selected.connect(self._on_insertion_selected)
+        plasmid_layout.addWidget(self._plasmid_map, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(plasmid)
 
         # Sequence view: coloured, clickable boxes. Hidden until a sequence is
         # loaded / fetched, then shown automatically.
@@ -456,9 +456,9 @@ class InputPage(ScrollableFrame):
     # Vector / plasmid upload + insertion-point selection (gene insertion)
     # ------------------------------------------------------------------
 
-    def _upload_vector(self) -> None:
+    def _upload_plasmid(self) -> None:
         """
-        Open a file picker and load a plasmid/vector map for gene insertion.
+        Open a file picker and load a plasmid map for gene insertion.
 
         The map (GenBank/EMBL/FASTA) is parsed with Biopython and rendered on the
         zoomable circular map. Its flanking DNA (around the chosen insertion point)
@@ -466,34 +466,34 @@ class InputPage(ScrollableFrame):
 
         :return: None.
         """
-        from primut.core import vector_map
+        from primut.core import plasmid_map
 
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Upload Vector / Plasmid Map",
+            "Upload Plasmid Map",
             "",
-            "Vector maps (*.gb *.gbk *.genbank *.embl *.fasta *.fa *.fna);;All files (*)",
+            "Plasmid maps (*.gb *.gbk *.genbank *.embl *.fasta *.fa *.fna);;All files (*)",
         )
         if not path:
             return
         try:
-            plasmid = vector_map.parse_plasmid(path)
+            plasmid = plasmid_map.parse_plasmid(path)
         except Exception as exc:
-            self._status_label.setText(f"Could not parse vector map: {exc}")
+            self._status_label.setText(f"Could not parse plasmid map: {exc}")
             return
         self._plasmid = plasmid
         self._insertion_position = None
-        self._vector_map.set_plasmid(plasmid)
+        self._plasmid_map.set_plasmid(plasmid)
         self._update_insertion_label()
         self._status_label.setText(
-            f"Loaded vector {plasmid.name!r} ({plasmid.length} bp, "
+            f"Loaded plasmid {plasmid.name!r} ({plasmid.length} bp, "
             f"{'circular' if plasmid.is_circular else 'linear'}, "
             f"{len(plasmid.features)} features). Click the map to set the insertion point."
         )
 
     def _on_insertion_selected(self, position: int) -> None:
         """
-        Record the insertion point chosen on the vector map.
+        Record the insertion point chosen on the plasmid map.
 
         :param position: the 0-based sequence position the user clicked.
         :return: None.
@@ -506,32 +506,32 @@ class InputPage(ScrollableFrame):
     def _update_insertion_label(self) -> None:
         """Update the insertion-point label to reflect the current state."""
         if self._plasmid is None:
-            self._insertion_label.setText("Insertion point: no vector loaded")
+            self._insertion_label.setText("Insertion point: no plasmid loaded")
         elif self._insertion_position is None:
             self._insertion_label.setText("Insertion point: not set (click the map)")
         else:
             self._insertion_label.setText(f"Insertion point: {self._insertion_position} / {self._plasmid.length} bp")
 
-    def _vector_insertion_ready(self) -> bool:
-        """Return whether a vector + insertion point are both set."""
+    def _plasmid_insertion_ready(self) -> bool:
+        """Return whether a plasmid + insertion point are both set."""
         return self._plasmid is not None and self._insertion_position is not None
 
-    def _capture_vector_flanks(self) -> tuple[str, str]:
+    def _capture_plasmid_flanks(self) -> tuple[str, str]:
         """
-        Return the vector flanking DNA for the current insertion point.
+        Return the plasmid flanking DNA for the current insertion point.
 
         Computes the upstream/downstream flanks (using the configured flank size)
-        for the loaded vector and insertion point. Returns empty strings when no
-        vector + insertion point are set.
+        for the loaded plasmid and insertion point. Returns empty strings when no
+        plasmid + insertion point are set.
 
         :return: ``(upstream_flank, downstream_flank)`` DNA strings.
         """
-        if not self._vector_insertion_ready() or self._plasmid is None or self._insertion_position is None:
+        if not self._plasmid_insertion_ready() or self._plasmid is None or self._insertion_position is None:
             return "", ""
-        from primut.core import vector_map
+        from primut.core import plasmid_map
 
-        flank = int(self._app.config_manager.get_config().vector_flank_bases)
-        return vector_map.flanking_sequence(self._plasmid, self._insertion_position, flank, flank)
+        flank = int(self._app.config_manager.get_config().plasmid_flank_bases)
+        return plasmid_map.flanking_sequence(self._plasmid, self._insertion_position, flank, flank)
 
     def _apply_sequence(
         self, raw: str, source: str, new_sequence_name: str | None = None, keep_identifiers: bool = False
@@ -946,10 +946,10 @@ class InputPage(ScrollableFrame):
         mode = self._mode_combo.currentText()
         out_dir = self._output_edit.text().strip() or "."
         skip_databank = self._skip_databank_check.isChecked()
-        # Vector / plasmid for gene insertion: capture the flanking DNA on the GUI
-        # thread so the background worker stays pure. When a vector + insertion
-        # point are set, the first/last primers are designed against these flanks.
-        vector_upstream, vector_downstream = self._capture_vector_flanks()
+        # Plasmid for gene insertion: capture the flanking DNA on the GUI thread so
+        # the background worker stays pure. When a plasmid + insertion point are
+        # set, the first/last primers are designed against these flanks.
+        plasmid_upstream, plasmid_downstream = self._capture_plasmid_flanks()
         # Derive the protein for provenance (best effort; the workflow needs DNA).
         protein = self._dna_box.get_content().strip()
         if sanitize_sequence(protein, alphabet="ACGT"):
@@ -974,12 +974,12 @@ class InputPage(ScrollableFrame):
             lines = [line.strip() for line in mutations_raw.splitlines() if line.strip()]
             variant_input = [[m.strip() for m in line.split(",") if m.strip()] for line in lines]
             all_mutations = [mut for v in variant_input for mut in v]
-            if vector_upstream or vector_downstream:
+            if plasmid_upstream or plasmid_downstream:
                 # Gene insertion: the DNA is the single source of truth; the first
-                # and last primers span the gene↔vector junctions using the real
-                # vector flanking DNA captured above.
+                # and last primers span the gene↔plasmid junctions using the real
+                # plasmid flanking DNA captured above.
                 primer_sets = generator.generate_insertion_primers(
-                    dna, vector_upstream, vector_downstream, all_mutations
+                    dna, plasmid_upstream, plasmid_downstream, all_mutations
                 )
             else:
                 primer_sets = generator.generate_primers(dna, all_mutations)

@@ -245,7 +245,7 @@ class PlaceholderTextEdit(QPlainTextEdit):
 
 class StatusBadge(QLabel):
     """
-    A badge for modified ("MOD"), repair ("REPAIR"), or vector ("VECTOR") rows.
+    A badge for modified ("MOD"), repair ("REPAIR"), or plasmid ("PLASMID") rows.
 
     Uses border style + text label, not colour alone.
     """
@@ -265,7 +265,7 @@ class StatusBadge(QLabel):
         """
         Set the badge kind.
 
-        :param kind: one of ``modified``, ``repair``, ``vector``, or ``""`` for none.
+        :param kind: one of ``modified``, ``repair``, ``plasmid``, or ``""`` for none.
         """
         if kind == "modified":
             self.setText("MOD")
@@ -279,8 +279,8 @@ class StatusBadge(QLabel):
                 f"QLabel {{ background: {self._palette.repair}; color: {self._palette.fg}; "
                 f"border-radius: 4px; padding: 1px 6px; border: 1px dashed {self._palette.repair}; }}"
             )
-        elif kind == "vector":
-            self.setText("VECTOR")
+        elif kind == "plasmid":
+            self.setText("PLASMID")
             self.setStyleSheet(
                 f"QLabel {{ background: {self._palette.accent}; color: {self._palette.bg}; "
                 f"border-radius: 4px; padding: 1px 6px; border: 1px solid {self._palette.accent}; }}"

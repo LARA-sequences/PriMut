@@ -1,13 +1,12 @@
 """
-Vector / plasmid map model and flanking-DNA extraction.
+Plasmid map model and flanking-DNA extraction.
 
-The target gene is inserted into a circular vector (plasmid) at a user-selected
-position. The FIRST and LAST primers of the design span the gene↔vector
-junctions, so they need real *flanking* vector DNA (the sequence immediately
-upstream and downstream of the insertion site). This module parses a plasmid
-map (GenBank/EMBL/FASTA) with Biopython and extracts that flanking DNA, keeping
-the **DNA sequence as the single source of truth** — no amino-acid sequence is
-ever derived or used for primer design.
+The target gene is inserted into a circular plasmid at a user-selected position.
+The FIRST and LAST primers of the design span the gene↔plasmid junctions, so they
+need real *flanking* plasmid DNA (the sequence immediately upstream and downstream
+of the insertion site). This module parses a plasmid map (GenBank/EMBL/FASTA) with
+Biopython and extracts that flanking DNA, keeping the **DNA sequence as the single
+source of truth** — no amino-acid sequence is ever derived or used for primer design.
 
 The parsing is delegated to Biopython (``Bio.SeqIO``), which is a well-tested,
 battle-tested parser for sequence file formats. The circular arithmetic
@@ -21,11 +20,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-#: File extensions accepted as a vector/plasmid map.
+#: File extensions accepted as a plasmid map.
 SUPPORTED_MAP_EXTENSIONS = (".gb", ".gbk", ".genbank", ".embl", ".fasta", ".fa", ".fna")
 
-#: Default length (bp) of the vector flank used for the first/last primers.
-DEFAULT_VECTOR_FLANK_BASES = 30
+#: Default length (bp) of the plasmid flank used for the first/last primers.
+DEFAULT_PLASMID_FLANK_BASES = 30
 
 #: Feature types worth drawing on the map (in priority order).
 FEATURE_TYPE_ORDER = (
@@ -43,7 +42,7 @@ FEATURE_TYPE_ORDER = (
 
 @dataclass(frozen=True)
 class PlasmidFeature:
-    """A single annotated feature on the vector (a gene, CDS, promoter, …)."""
+    """A single annotated feature on the plasmid (a gene, CDS, promoter, …)."""
 
     name: str
     start: int  # 0-based, inclusive
@@ -55,7 +54,7 @@ class PlasmidFeature:
 
 @dataclass
 class Plasmid:
-    """A parsed vector/plasmid: a (usually circular) DNA sequence + features."""
+    """A parsed plasmid: a (usually circular) DNA sequence + features."""
 
     name: str
     sequence: str
@@ -165,13 +164,13 @@ def plasmid_from_record(record: Any) -> Plasmid:
                 location=str(feature.location),
             )
         )
-    name = record.id or record.name or "vector"
+    name = record.id or record.name or "plasmid"
     return Plasmid(name=name, sequence=sequence, is_circular=is_circular, features=features)
 
 
 def parse_plasmid(path: Path | str) -> Plasmid:
     """
-    Parse a plasmid/vector map file (GenBank, EMBL, or FASTA) into a :class:`Plasmid`.
+    Parse a plasmid map file (GenBank, EMBL, or FASTA) into a :class:`Plasmid`.
 
     GenBank and EMBL files carry feature annotations (genes, CDS, promoters, …);
     a plain FASTA has no features but still supplies the sequence.
@@ -221,20 +220,20 @@ def _wrap_slice(sequence: str, start: int, length: int, circular: bool) -> str:
 def flanking_sequence(
     plasmid: Plasmid,
     insertion_position: int,
-    upstream: int = DEFAULT_VECTOR_FLANK_BASES,
-    downstream: int = DEFAULT_VECTOR_FLANK_BASES,
+    upstream: int = DEFAULT_PLASMID_FLANK_BASES,
+    downstream: int = DEFAULT_PLASMID_FLANK_BASES,
 ) -> tuple[str, str]:
     """
-    Extract the vector flanking DNA around an insertion position.
+    Extract the plasmid flanking DNA around an insertion position.
 
-    The insertion position is a 0-based position on the (circular) vector where
+    The insertion position is a 0-based position on the (circular) plasmid where
     the gene will be inserted. The **upstream** flank is the DNA immediately
     *before* the insertion position (the 5′ side of the forward junction), and
     the **downstream** flank is the DNA immediately *after* it (the 3′ side of
     the reverse junction).
 
-    :param plasmid: the parsed vector.
-    :param insertion_position: 0-based insertion position on the vector.
+    :param plasmid: the parsed plasmid.
+    :param insertion_position: 0-based insertion position on the plasmid.
     :param upstream: number of bp of flanking DNA upstream of the insertion site.
     :param downstream: number of bp of flanking DNA downstream of it.
     :return: ``(upstream_flank, downstream_flank)`` DNA strings.
@@ -251,22 +250,22 @@ def build_insertion_template(
     gene_cds: str,
     plasmid: Plasmid,
     insertion_position: int,
-    upstream: int = DEFAULT_VECTOR_FLANK_BASES,
-    downstream: int = DEFAULT_VECTOR_FLANK_BASES,
+    upstream: int = DEFAULT_PLASMID_FLANK_BASES,
+    downstream: int = DEFAULT_PLASMID_FLANK_BASES,
 ) -> str:
     """
-    Build the primer-design template: ``upstream_vector + gene + downstream_vector``.
+    Build the primer-design template: ``upstream_plasmid + gene + downstream_plasmid``.
 
-    The gene CDS is placed at the insertion position, flanked by the real vector
+    The gene CDS is placed at the insertion position, flanked by the real plasmid
     DNA. The resulting template follows the generator's convention
     (``flank + CDS + stop + flank``), so the FIRST primer extends into the
-    upstream vector and the LAST primer extends into the downstream vector.
+    upstream plasmid and the LAST primer extends into the downstream plasmid.
 
     :param gene_cds: the target gene CDS (DNA, including start and stop codons).
-    :param plasmid: the parsed vector.
-    :param insertion_position: 0-based insertion position on the vector.
-    :param upstream: upstream vector flank length in bp.
-    :param downstream: downstream vector flank length in bp.
+    :param plasmid: the parsed plasmid.
+    :param insertion_position: 0-based insertion position on the plasmid.
+    :param upstream: upstream plasmid flank length in bp.
+    :param downstream: downstream plasmid flank length in bp.
     :return: the combined template DNA string.
     """
     gene = gene_cds.upper().strip()

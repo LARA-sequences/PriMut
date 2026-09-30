@@ -197,6 +197,38 @@ class TestDbModel:
         assert {"project", "parent"} <= variant_cols
         migrated.dispose()
 
+    def test_old_vector_terminology_migrates_to_plasmid(self, tmp_path: Path) -> None:
+        """A pre-existing DB using 'vector' terminology is migrated to 'plasmid'."""
+        import sqlite3
+
+        db_file = tmp_path / "old.db"
+        con = sqlite3.connect(db_file)
+        con.executescript(
+            """
+            CREATE TABLE wildtypesequence (
+                id INTEGER NOT NULL PRIMARY KEY, created_at DATETIME NOT NULL,
+                modified_at DATETIME, name VARCHAR NOT NULL, dna VARCHAR,
+                protein VARCHAR, role VARCHAR, description VARCHAR, vector_meta VARCHAR);
+            """
+        )
+        # A stored plasmid construct using the old "vector" terminology.
+        con.execute(
+            "INSERT INTO wildtypesequence (name, dna, created_at, role, description, vector_meta) "
+            "VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?)",
+            ("pTEST_gene1", "ATGGGGAATAG", "vector", "Full-length vector pTEST", '{"insertion_position": 20}'),
+        )
+        con.commit()
+        con.close()
+
+        migrated = get_engine(db_file)
+        with migrated.connect() as conn:
+            role = conn.execute(text("SELECT role FROM wildtypesequence WHERE name = 'pTEST_gene1'")).scalar()
+            meta = conn.execute(text("SELECT plasmid_meta FROM wildtypesequence WHERE name = 'pTEST_gene1'")).scalar()
+        # The role value is renamed and the vector_meta data is carried across.
+        assert role == "plasmid"
+        assert meta == '{"insertion_position": 20}'
+        migrated.dispose()
+
     def test_default_db_path_env_override(self, tmp_path: Path, monkeypatch) -> None:
         from primut.io import db as db_module
 

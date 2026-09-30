@@ -1,4 +1,4 @@
-"""Tests for the zoomable circular VectorMapWidget (position↔pixel + interaction)."""
+"""Tests for the zoomable circular PlasmidMapWidget (position↔pixel + interaction)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
-from primut.core.vector_map import Plasmid
-from primut.gui.vector_map_widget import VectorMapWidget
+from primut.core.plasmid_map import Plasmid
+from primut.gui.plasmid_map_widget import PlasmidMapWidget
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def _plasmid() -> Plasmid:
 
 def test_position_roundtrip(qapp) -> None:
     """position→point→position returns the original position."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.resize(300, 300)
     qapp.processEvents()
@@ -38,7 +38,7 @@ def test_position_roundtrip(qapp) -> None:
 
 def test_position_zero_is_at_top(qapp) -> None:
     """Position 0 is at the top of the circle (12 o'clock)."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.resize(300, 300)
     qapp.processEvents()
@@ -50,7 +50,7 @@ def test_position_zero_is_at_top(qapp) -> None:
 
 def test_position_25_is_at_right(qapp) -> None:
     """Position length/4 (a quarter) is at the right (3 o'clock)."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.resize(300, 300)
     qapp.processEvents()
@@ -62,7 +62,7 @@ def test_position_25_is_at_right(qapp) -> None:
 
 def test_click_emits_selected_position(qapp) -> None:
     """A click on the backbone emits position_selected with the clicked position."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.resize(300, 300)
     qapp.processEvents()
@@ -86,7 +86,7 @@ def test_click_emits_selected_position(qapp) -> None:
 
 def test_zoom_stays_within_bounds(qapp) -> None:
     """Wheel zoom keeps the factor within [min, max]."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.resize(300, 300)
     qapp.processEvents()
@@ -117,7 +117,7 @@ def test_zoom_stays_within_bounds(qapp) -> None:
 
 def test_no_plasmid_is_non_interactive(qapp) -> None:
     """Without a plasmid, the widget does not emit on click and shows a hint."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.resize(300, 300)
     qapp.processEvents()
     received: list[int] = []
@@ -136,7 +136,7 @@ def test_no_plasmid_is_non_interactive(qapp) -> None:
 
 def test_show_bases_toggle(qapp) -> None:
     """set_show_bases toggles the flag and triggers a repaint."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     assert w.show_bases() is False
     w.set_show_bases(True)
@@ -147,7 +147,7 @@ def test_show_bases_toggle(qapp) -> None:
 
 def test_bases_render_when_zoomed(qapp) -> None:
     """With bases enabled, a zoomed-in render shows base/number text pixels."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.set_show_bases(True)
     w.resize(400, 400)
@@ -171,7 +171,7 @@ def test_bases_render_when_zoomed(qapp) -> None:
 
 def test_inserted_gene_arc_set_and_clear(qapp) -> None:
     """set_inserted_gene stores the arc bounds; clear_inserted_gene removes them."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     assert w.inserted_gene() is None
     w.set_inserted_gene(20, 55, "#4CAF50", "myGene")
@@ -186,7 +186,7 @@ def test_inserted_gene_arc_set_and_clear(qapp) -> None:
 
 def test_inserted_gene_arc_is_drawn(qapp) -> None:
     """The inserted-gene arc is painted in its colour (result mode)."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.set_inserted_gene(20, 55, "#4CAF50", "myGene")
     w.resize(400, 400)
@@ -203,7 +203,7 @@ def test_inserted_gene_arc_is_drawn(qapp) -> None:
 
 def test_selected_base_marker_drawn(qapp) -> None:
     """The insertion marker (accent colour) is painted when a position is set."""
-    w = VectorMapWidget()
+    w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.set_show_bases(True)
     w.set_insertion_position(10)

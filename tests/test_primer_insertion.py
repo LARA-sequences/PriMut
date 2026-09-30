@@ -1,4 +1,4 @@
-"""Tests for gene-insertion primer design (vector flanks for first/last primers)."""
+"""Tests for gene-insertion primer design (plasmid flanks for first/last primers)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from primut.core.primer_design import PrimerGenerator
 
 
 def _gene_and_flanks() -> tuple[str, str, str]:
-    """Return a 60 bp gene CDS and 30 bp vector flanks (all DNA)."""
+    """Return a 60 bp gene CDS and 30 bp plasmid flanks (all DNA)."""
     gene = "ATG" + "GAA" * 18 + "TAA"  # M + 18 E + stop = 60 bp
     upstream = "A" * 30
     downstream = "T" * 30
@@ -20,26 +20,26 @@ def test_insertion_no_mutations_returns_junction_pair() -> None:
     sets = gen.generate_insertion_primers(gene, upstream, downstream)
     assert len(sets) == 1
     ps = sets[0]
-    # Forward = upstream vector tail + gene start (5'->3' on the top strand).
+    # Forward = upstream plasmid tail + gene start (5'->3' on the top strand).
     assert ps.forward_primer.startswith(upstream)
     assert ps.forward_primer.endswith(gene[:15])
-    # Reverse = RC(downstream vector tail + gene end).
+    # Reverse = RC(downstream plasmid tail + gene end).
     from primut.core.sequence import reverse_complement
 
     assert ps.reverse_primer == reverse_complement(downstream + gene[-15:])
-    # The primers carry real vector DNA (the flanks are A's and T's).
+    # The primers carry real plasmid DNA (the flanks are A's and T's).
     assert "A" * 10 in ps.forward_primer
     assert "A" * 10 in ps.reverse_primer  # RC of T's is A's
 
 
-def test_insertion_with_mutations_extends_into_vector() -> None:
-    """With mutations near the gene ends, the junction primers use the vector flanks."""
+def test_insertion_with_mutations_extends_into_plasmid() -> None:
+    """With mutations near the gene ends, the junction primers use the plasmid flanks."""
     gene, upstream, downstream = _gene_and_flanks()
     gen = PrimerGenerator()
     # Mutations at codon 2 (near the start) and codon 19 (near the end) form two
     # separate groups; the upstream group's reverse primer reaches the upstream
-    # vector flank and the downstream group's forward primer reaches the
-    # downstream vector flank.
+    # plasmid flank and the downstream group's forward primer reaches the
+    # downstream plasmid flank.
     sets = gen.generate_insertion_primers(gene, upstream, downstream, mutations=["E2K", "E19K"])
     assert len(sets) >= 2
     first = sets[0]  # upstream-most group (codon 2)

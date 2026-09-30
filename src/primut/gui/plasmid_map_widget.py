@@ -1,7 +1,7 @@
 """
-Zoomable circular vector/plasmid map for selecting a gene-insertion position.
+Zoomable circular plasmid map for selecting a gene-insertion position.
 
-A :class:`VectorMapWidget` renders a parsed :class:`~primut.core.vector_map.Plasmid`
+A :class:`PlasmidMapWidget` renders a parsed :class:`~primut.core.plasmid_map.Plasmid`
 as a circular map: the backbone circle, the annotated features (genes, CDS,
 promoters, …) as coloured arcs, and a marker at the current insertion position.
 
@@ -14,7 +14,7 @@ The widget is interactive:
 
 There is no maintained off-the-shelf *interactive* plasmid-map widget in Python;
 the parsing is delegated to the well-tested Biopython (see
-:mod:`primut.core.vector_map`), and this widget provides the zoom + click
+:mod:`primut.core.plasmid_map`), and this widget provides the zoom + click
 interaction on top of it.
 """
 
@@ -27,7 +27,7 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QMouseEvent, QPainter, Q
 from PySide6.QtWidgets import QWidget
 
 if TYPE_CHECKING:
-    from primut.core.vector_map import Plasmid
+    from primut.core.plasmid_map import Plasmid
 
 
 #: Per-feature-type colours for the map arcs.
@@ -45,8 +45,8 @@ _FEATURE_COLORS = {
 _DEFAULT_FEATURE_COLOR = "#8A6FBF"
 
 
-class VectorMapWidget(QWidget):
-    """A zoomable circular vector map with click-to-select insertion position."""
+class PlasmidMapWidget(QWidget):
+    """A zoomable circular plasmid map with click-to-select insertion position."""
 
     #: Emitted with the 0-based sequence position when the user clicks the map.
     position_selected = Signal(int)
@@ -58,7 +58,7 @@ class VectorMapWidget(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """
-        Create an empty vector map.
+        Create an empty plasmid map.
 
         :param parent: the parent widget.
         """
@@ -78,9 +78,9 @@ class VectorMapWidget(QWidget):
 
     def set_plasmid(self, plasmid: Plasmid | None) -> None:
         """
-        Load a vector to render.
+        Load a plasmid to render.
 
-        :param plasmid: the parsed vector, or ``None`` to clear.
+        :param plasmid: the parsed plasmid, or ``None`` to clear.
         """
         self._plasmid = plasmid
         self._insertion = None
@@ -103,7 +103,7 @@ class VectorMapWidget(QWidget):
         return self._insertion
 
     def plasmid(self) -> Plasmid | None:
-        """Return the currently loaded vector, if any."""
+        """Return the currently loaded plasmid, if any."""
         return self._plasmid
 
     def zoom_factor(self) -> float:
@@ -247,7 +247,7 @@ class VectorMapWidget(QWidget):
     # ------------------------------------------------------------------
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        """Render the circular vector map (backbone, features, insertion marker)."""
+        """Render the circular plasmid map (backbone, features, insertion marker)."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         bg = self.palette().color(self.palette().ColorRole.Window)
@@ -272,7 +272,7 @@ class VectorMapWidget(QWidget):
         painter.end()
 
     def _paint_empty(self, painter: QPainter) -> None:
-        """Paint a hint when no vector is loaded."""
+        """Paint a hint when no plasmid is loaded."""
         from primut.gui.theme import scale_factor
 
         s = scale_factor()
@@ -280,7 +280,7 @@ class VectorMapWidget(QWidget):
         font.setPointSize(max(8, round(9 * s)))
         painter.setFont(font)
         painter.setPen(QColor(self.palette().color(self.palette().ColorRole.WindowText).name()).darker(160))
-        message = "Upload a vector/plasmid map to choose the insertion point."
+        message = "Upload a plasmid map to choose the insertion point."
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, message)
 
     def _paint_backbone(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
@@ -456,7 +456,7 @@ class VectorMapWidget(QWidget):
         )
 
     def _paint_title(self, painter: QPainter, cx: float, cy: float) -> None:
-        """Draw the vector name and length in the centre."""
+        """Draw the plasmid name and length in the centre."""
         if self._plasmid is None:
             return
         from primut.gui.theme import scale_factor

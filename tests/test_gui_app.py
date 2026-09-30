@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from primut.core.vector_map import Plasmid
+from primut.core.plasmid_map import Plasmid
 from primut.gui.app import MutagenesisApp
 from primut.gui.theme import ColorScheme
 
@@ -300,25 +300,25 @@ def test_input_page_use_db_sequence_commits_previous_on_rollover(app_instance, q
 
 
 def _test_plasmid() -> Plasmid:
-    """A 120 bp circular vector with a distinctive upstream (A) / downstream (T) region."""
+    """A 120 bp circular plasmid with a distinctive upstream (A) / downstream (T) region."""
     seq = "A" * 40 + "G" * 40 + "T" * 40
     return Plasmid(name="TESTV", sequence=seq, is_circular=True)
 
 
-def test_input_page_vector_ready_and_flank_capture(app_instance, qapp) -> None:
-    """A vector + insertion point make the page 'ready' and capture the flanks."""
+def test_input_page_plasmid_ready_and_flank_capture(app_instance, qapp) -> None:
+    """A plasmid + insertion point make the page 'ready' and capture the flanks."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    assert not page._vector_insertion_ready()
-    assert page._capture_vector_flanks() == ("", "")
+    assert not page._plasmid_insertion_ready()
+    assert page._capture_plasmid_flanks() == ("", "")
     page._plasmid = _test_plasmid()
     page._insertion_position = 50
     page._update_insertion_label()
     qapp.processEvents()
-    assert page._vector_insertion_ready()
-    upstream, downstream = page._capture_vector_flanks()
+    assert page._plasmid_insertion_ready()
+    upstream, downstream = page._capture_plasmid_flanks()
     # Default flank is 30 bp; position 50 → upstream is seq[20:50], downstream seq[50:80].
     assert upstream == "A" * 20 + "G" * 10  # seq[20:50]
     assert downstream == "G" * 30  # seq[50:80]
@@ -338,21 +338,21 @@ def test_input_page_insertion_selected_updates_label(app_instance, qapp) -> None
     assert "70" in page._insertion_label.text()
 
 
-def test_input_page_vector_primers_carry_flanks(app_instance, qapp) -> None:
-    """The first/last primers are designed against the captured vector flanks (DNA-only)."""
+def test_input_page_plasmid_primers_carry_flanks(app_instance, qapp) -> None:
+    """The first/last primers are designed against the captured plasmid flanks (DNA-only)."""
     from primut.core.primer_design import PrimerGenerator
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # A 60 bp gene (M + 18 E + stop) and a vector with A upstream / T downstream flanks.
+    # A 60 bp gene (M + 18 E + stop) and a plasmid with A upstream / T downstream flanks.
     gene = "ATG" + "GAA" * 18 + "TAA"
     page._dna_box.set_content(gene)
     page._last_dna = gene
     page._plasmid = _test_plasmid()
-    page._insertion_position = 60  # middle of the vector (G-rich region)
+    page._insertion_position = 60  # middle of the plasmid (G-rich region)
     qapp.processEvents()
-    upstream, downstream = page._capture_vector_flanks()
+    upstream, downstream = page._capture_plasmid_flanks()
     assert upstream and downstream
     # Design the insertion primers exactly as _run_workflow does.
     gen = PrimerGenerator()
@@ -1756,34 +1756,34 @@ def test_alignment_click_accumulates_selection(app_instance, qapp) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Vector / Plasmid page (full-screen plasmid map + gene insertion)
+# Plasmid page (full-screen plasmid map + gene insertion)
 # ---------------------------------------------------------------------------
 
 
-def test_vector_page_registered(app_instance) -> None:
-    """The VectorPage is in the navigation and instantiated."""
-    from primut.gui.pages.vector_page import VectorPage
+def test_plasmid_page_registered(app_instance) -> None:
+    """The PlasmidPage is in the navigation and instantiated."""
+    from primut.gui.pages.plasmid_page import PlasmidPage
 
-    assert any(name == "VectorPage" for _label, name in app_instance.NAVIGATION)
-    page = app_instance._page("VectorPage")
-    assert isinstance(page, VectorPage)
+    assert any(name == "PlasmidPage" for _label, name in app_instance.NAVIGATION)
+    page = app_instance._page("PlasmidPage")
+    assert isinstance(page, PlasmidPage)
 
 
-def test_vector_page_insertion_stores_construct(app_instance, qapp) -> None:
-    """Selecting a position and inserting the gene stores a vector construct."""
+def test_plasmid_page_insertion_stores_construct(app_instance, qapp) -> None:
+    """Selecting a position and inserting the gene stores a plasmid construct."""
     from primut.io import wt_io
-    from primut.io.db import ROLE_VECTOR
+    from primut.io.db import ROLE_PLASMID
 
-    page = app_instance._page("VectorPage")
+    page = app_instance._page("PlasmidPage")
     assert page is not None
-    # Load a gene on the Input page, then refresh the VectorPage's gene.
+    # Load a gene on the Input page, then refresh the PlasmidPage's gene.
     gene = "ATGAAAGCTTTTAG"
     app_instance._page("InputPage")._last_dna = gene
     page._refresh_gene()
     qapp.processEvents()
     assert page._gene == gene
 
-    # Enter selection mode with a vector.
+    # Enter selection mode with a plasmid.
     page._enter_selection_mode(_test_plasmid())
     qapp.processEvents()
     assert page._map.show_bases() is True
@@ -1798,22 +1798,22 @@ def test_vector_page_insertion_stores_construct(app_instance, qapp) -> None:
     assert page._construct_name  # a construct name was assigned
     seq = wt_io.get_wt_sequence(app_instance.engine, page._construct_name)
     assert seq is not None
-    assert seq.role == ROLE_VECTOR
-    assert seq.description.startswith("Full-length vector")
-    # The construct = vector[:50] + gene + vector[50:].
+    assert seq.role == ROLE_PLASMID
+    assert seq.description.startswith("Full-length plasmid")
+    # The construct = plasmid[:50] + gene + plasmid[50:].
     expected = _test_plasmid().sequence[:50] + gene + _test_plasmid().sequence[50:]
     assert seq.dna == expected
-    # It is listed as a vector construct.
-    assert page._construct_name in [c.name for c in wt_io.list_vector_constructs(app_instance.engine)]
+    # It is listed as a plasmid construct.
+    assert page._construct_name in [c.name for c in wt_io.list_plasmid_constructs(app_instance.engine)]
     # Result mode is shown with the gene arc + DNA + protein.
     assert page._map.inserted_gene() is not None
     assert page._result_frame.isVisibleTo(page) or page._result_frame.isVisible()
     assert len(page._dna_display.get_content()) >= len(expected)
 
 
-def test_vector_page_reopen_construct(app_instance, qapp) -> None:
-    """open_construct re-renders a stored vector construct full-screen."""
-    page = app_instance._page("VectorPage")
+def test_plasmid_page_reopen_construct(app_instance, qapp) -> None:
+    """open_construct re-renders a stored plasmid construct full-screen."""
+    page = app_instance._page("PlasmidPage")
     assert page is not None
     gene = "ATGAAAGCTTTTAG"
     app_instance._page("InputPage")._last_dna = gene
@@ -1833,48 +1833,48 @@ def test_vector_page_reopen_construct(app_instance, qapp) -> None:
     assert len(page._protein_display.get_content()) > 0
 
 
-def test_vector_page_open_missing_returns_false(app_instance) -> None:
+def test_plasmid_page_open_missing_returns_false(app_instance) -> None:
     """open_construct returns False for an unknown construct."""
-    page = app_instance._page("VectorPage")
+    page = app_instance._page("PlasmidPage")
     assert page is not None
     assert page.open_construct("does-not-exist") is False
 
 
-def test_databank_double_click_opens_vector(app_instance, qapp) -> None:
-    """Double-clicking a vector-construct row opens the full-screen VectorPage."""
+def test_databank_double_click_opens_plasmid(app_instance, qapp) -> None:
+    """Double-clicking a plasmid-construct row opens the full-screen PlasmidPage."""
     from primut.gui.pages.databank_page import DatabankPage
-    from primut.gui.pages.vector_page import VectorPage
+    from primut.gui.pages.plasmid_page import PlasmidPage
     from primut.io import wt_io
 
     db = app_instance._page("DatabankPage")
     assert isinstance(db, DatabankPage)
-    # Store a vector construct directly.
-    wt_io.add_vector_construct(
+    # Store a plasmid construct directly.
+    wt_io.add_plasmid_construct(
         app_instance.engine,
         "pDB_g1_pos11",
         "ATGGGGAATAG",
-        description="Full-length vector pDB including the WT gene g1",
-        vector_meta='{"insertion_position": 10, "gene_length": 9, "gene_name": "g1", "is_circular": true}',
+        description="Full-length plasmid pDB including the WT gene g1",
+        plasmid_meta='{"insertion_position": 10, "gene_length": 9, "gene_name": "g1", "is_circular": true}',
     )
-    # Double-clicking the construct's label opens the VectorPage.
+    # Double-clicking the construct's label opens the PlasmidPage.
     db._on_row_double_clicked("pDB_g1_pos11")
     qapp.processEvents()
-    vec = app_instance._page("VectorPage")
-    assert isinstance(vec, VectorPage)
+    vec = app_instance._page("PlasmidPage")
+    assert isinstance(vec, PlasmidPage)
     assert vec._construct_name == "pDB_g1_pos11"
     assert vec._map.inserted_gene() is not None
-    # The app navigated to the VectorPage.
+    # The app navigated to the PlasmidPage.
     assert app_instance._stack.currentWidget() is vec
 
 
 def test_databank_double_click_ignores_plain_variant(app_instance, qapp) -> None:
-    """Double-clicking a non-vector label does not switch pages."""
+    """Double-clicking a non-plasmid label does not switch pages."""
     from primut.gui.pages.databank_page import DatabankPage
 
     db = app_instance._page("DatabankPage")
     assert isinstance(db, DatabankPage)
     current_before = app_instance._stack.currentWidget()
-    db._on_row_double_clicked("not-a-vector")
+    db._on_row_double_clicked("not-a-plasmid")
     qapp.processEvents()
     assert app_instance._stack.currentWidget() is current_before
 

@@ -363,26 +363,26 @@ class DatabankPage(ScrollableFrame):
             row_layout.addWidget(badge)
             self._variant_list_layout.addWidget(row)
             self._rows.append(row)
-        self._add_vector_construct_rows()
+        self._add_plasmid_construct_rows()
         self.update()
 
-    def _add_vector_construct_rows(self) -> None:
+    def _add_plasmid_construct_rows(self) -> None:
         """
-        Append the project's vector constructs (DNA sequence table, role=vector).
+        Append the project's plasmid constructs (DNA sequence table, role=plasmid).
 
-        Each vector construct (a plasmid with a gene inserted) is shown as a row
-        with a "vector" badge. Double-clicking it opens the full-screen plasmid
-        map showing the vector with the gene marked.
+        Each plasmid construct (a plasmid with a gene inserted) is shown as a row
+        with a "plasmid" badge. Double-clicking it opens the full-screen plasmid
+        map showing the plasmid with the gene marked.
 
         :return: None.
         """
         from primut.io import wt_io
 
-        constructs = wt_io.list_vector_constructs(self._app.engine)
+        constructs = wt_io.list_plasmid_constructs(self._app.engine)
         if not constructs:
             return
         palette = self._app.active_palette
-        heading = QLabel("Vector constructs")
+        heading = QLabel("Plasmid constructs")
         heading.setStyleSheet(f"color: {palette.fg}; font-weight: bold;")
         self._variant_list_layout.addWidget(heading)
         for construct in constructs:
@@ -392,10 +392,10 @@ class DatabankPage(ScrollableFrame):
             label_widget = QLabel(construct.name)
             label_widget.setStyleSheet(f"color: {palette.accent}; font-weight: bold;")
             label_widget.setToolTip("Double-click to open the full-screen plasmid map")
-            desc = QLabel(construct.description or f"vector · {len(construct.dna or '')} bp")
+            desc = QLabel(construct.description or f"plasmid · {len(construct.dna or '')} bp")
             desc.setStyleSheet(f"color: {palette.fg_secondary};")
             badge = StatusBadge(palette)
-            badge.set_kind("vector")
+            badge.set_kind("plasmid")
             row_layout.addWidget(label_widget, 1)
             row_layout.addWidget(desc)
             row_layout.addWidget(badge)
@@ -403,23 +403,23 @@ class DatabankPage(ScrollableFrame):
 
     def _on_row_double_clicked(self, label: str) -> None:
         """
-        Open the full-screen plasmid map for a double-clicked vector construct.
+        Open the full-screen plasmid map for a double-clicked plasmid construct.
 
         :param label: the row label that was double-clicked.
         :return: None.
         """
-        from primut.gui.pages.vector_page import VectorPage
+        from primut.gui.pages.plasmid_page import PlasmidPage
         from primut.io import wt_io
 
         construct = wt_io.get_wt_sequence(self._app.engine, label)
-        from primut.io.db import ROLE_VECTOR
+        from primut.io.db import ROLE_PLASMID
 
-        if construct is not None and construct.role == ROLE_VECTOR:
-            page = self._app._page("VectorPage")
-            if isinstance(page, VectorPage) and page.open_construct(label):
-                self._app.show_frame("VectorPage")
+        if construct is not None and construct.role == ROLE_PLASMID:
+            page = self._app._page("PlasmidPage")
+            if isinstance(page, PlasmidPage) and page.open_construct(label):
+                self._app.show_frame("PlasmidPage")
                 return
-        # Not a vector construct — ignore (the alignment double-click is a no-op
+        # Not a plasmid construct — ignore (the alignment double-click is a no-op
         # for plain variants).
 
     def _clear_selection(self) -> None:

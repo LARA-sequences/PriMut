@@ -17,22 +17,22 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlmodel import Field, Session, SQLModel, create_engine
 
 #: Environment variable that overrides the default database path.
 DB_PATH_ENV_VAR = "PRIMUT_DB_PATH"
 
 #: Role values for a saved DNA sequence (``WildtypeSequence.role``).
-#: A sequence is not always a "wild-type protein template" — it can be a vector
-#: (plasmid, possibly with a gene inserted), a coding-dna-sequence, or a primer.
+#: A sequence is not always a "wild-type protein template" — it can be a plasmid
+#: (possibly with a gene inserted), a coding-dna-sequence, or a primer.
 ROLE_WILDTYPE = "wildtype"
-ROLE_VECTOR = "vector"
+ROLE_PLASMID = "plasmid"
 ROLE_CDS = "coding_dna_sequence"
 ROLE_PRIMER = "primer"
 
 #: All valid role values (for validation / UI dropdowns).
-SEQUENCE_ROLES: tuple[str, ...] = (ROLE_WILDTYPE, ROLE_VECTOR, ROLE_CDS, ROLE_PRIMER)
+SEQUENCE_ROLES: tuple[str, ...] = (ROLE_WILDTYPE, ROLE_PLASMID, ROLE_CDS, ROLE_PRIMER)
 
 
 def _default_db_path() -> Path:
@@ -76,20 +76,20 @@ class Variant(_RecordBase, table=True):
 
 
 class WildtypeSequence(_RecordBase, table=True):
-    """A saved DNA sequence (wild-type, vector/plasmid, CDS, or primer)."""
+    """A saved DNA sequence (wild-type, plasmid, CDS, or primer)."""
 
     name: str = Field(index=True, unique=True)
     dna: str | None = Field(default=None)
     protein: str | None = Field(default=None)
     pdb_code: str | None = Field(default=None, index=True)
     uniprot_accession: str | None = Field(default=None, index=True)
-    #: The role of this sequence (wildtype / vector / coding_dna_sequence / primer).
+    #: The role of this sequence (wildtype / plasmid / coding_dna_sequence / primer).
     role: str = Field(default=ROLE_WILDTYPE, index=True)
-    #: A human-readable description (e.g. "Full-length vector P containing the WT gene X").
+    #: A human-readable description (e.g. "Full-length plasmid P containing the WT gene X").
     description: str = Field(default="")
-    #: Compact JSON metadata for a vector construct (insertion position, gene, …)
-    #: so the plasmid can be re-rendered full-screen. Empty for non-vector rows.
-    vector_meta: str = Field(default="")
+    #: Compact JSON metadata for a plasmid construct (insertion position, gene, …)
+    #: so the plasmid can be re-rendered full-screen. Empty for non-plasmid rows.
+    plasmid_meta: str = Field(default="")
 
 
 class Workflow(_RecordBase, table=True):
@@ -122,7 +122,7 @@ _MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("uniprot_accession", "VARCHAR"),
         ("role", "VARCHAR"),
         ("description", "VARCHAR"),
-        ("vector_meta", "VARCHAR"),
+        ("plasmid_meta", "VARCHAR"),
     ),
     "Variant": (("project", "VARCHAR"), ("parent", "VARCHAR")),
 }
@@ -148,6 +148,34 @@ def _ensure_columns(engine: Engine) -> None:
             for column, column_type in columns:
                 if column not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}"))
+        _migrate_plasmid_terminology(conn)
+
+
+def _migrate_plasmid_terminology(conn: Connection) -> None:
+    """
+    Migrate pre-existing databases from the old "vector" terminology to "plasmid".
+
+    Two things are stored that referenced "vector":
+
+    - the ``WildtypeSequence.role`` value (``"vector"`` → ``"plasmid"``), and
+    - the ``vector_meta`` column (renamed to ``plasmid_meta``), whose data is
+      copied across so a stored plasmid construct keeps its re-render metadata.
+
+    :param conn: a SQLAlchemy connection inside an open transaction.
+    :return: None.
+    """
+    from sqlalchemy import text
+
+    wt_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(wildtypesequence)")).fetchall()}
+    if "vector_meta" in wt_cols and "plasmid_meta" in wt_cols:
+        conn.execute(
+            text(
+                "UPDATE wildtypesequence SET plasmid_meta = COALESCE(NULLIF(vector_meta, ''), '') "
+                "WHERE plasmid_meta IS NULL OR plasmid_meta = ''"
+            )
+        )
+    if "role" in wt_cols:
+        conn.execute(text("UPDATE wildtypesequence SET role = 'plasmid' WHERE role = 'vector'"))
 
 
 def get_engine(db_path: Path | str | None = None) -> Engine:

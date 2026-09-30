@@ -1,16 +1,16 @@
 """
-Vector / Plasmid page: full-screen plasmid map for gene insertion.
+Plasmid page: full-screen plasmid map for gene insertion.
 
-A dedicated page that shows the :class:`~primut.gui.vector_map_widget.VectorMapWidget`
-at full size. The user uploads a plasmid/vector map, the map shows the nucleotide
-bases and every-10th base numbers, and clicking the backbone selects an insertion
-position (the selected base + position are shown). Choosing the position inserts the
-current WT gene at that site, stores the full-length vector construct (vector + gene)
-in the DNA sequence databank (role = vector), and switches the page to a **result**
-view: the plasmid with the inserted gene marked by a coloured arc + label, with the
-construct's DNA and its protein translation displayed underneath.
+A dedicated page that shows the :class:`~primut.gui.plasmid_map_widget.PlasmidMapWidget`
+at full size. The user uploads a plasmid map, the map shows the nucleotide bases and
+every-10th base numbers, and clicking the backbone selects an insertion position (the
+selected base + position are shown). Choosing the position inserts the current WT gene
+at that site, stores the full-length plasmid construct (plasmid + gene) in the DNA
+sequence databank (role = plasmid), and switches the page to a **result** view: the
+plasmid with the inserted gene marked by a coloured arc + label, with the construct's
+DNA and its protein translation displayed underneath.
 
-A stored vector construct can also be opened here directly (e.g. by double-clicking
+A stored plasmid construct can also be opened here directly (e.g. by double-clicking
 its row in the sequence databank), which re-renders the full-screen result view.
 """
 
@@ -22,11 +22,11 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-from primut.gui.vector_map_widget import VectorMapWidget
+from primut.gui.plasmid_map_widget import PlasmidMapWidget
 from primut.gui.widgets import PlaceholderTextEdit, ScrollableFrame
 
 if TYPE_CHECKING:
-    from primut.core.vector_map import Plasmid
+    from primut.core.plasmid_map import Plasmid
     from primut.gui.app import MutagenesisApp
 
 
@@ -34,12 +34,12 @@ if TYPE_CHECKING:
 _GENE_ARC_COLOR = "#4CAF50"
 
 
-class VectorPage(ScrollableFrame):
-    """Full-screen vector/plasmid map for selecting a gene-insertion position."""
+class PlasmidPage(ScrollableFrame):
+    """Full-screen plasmid map for selecting a gene-insertion position."""
 
     def __init__(self, parent: QWidget, app: MutagenesisApp) -> None:
         """
-        Create the vector page.
+        Create the plasmid page.
 
         :param parent: the parent container (unused; kept for API symmetry).
         :param app: the main application.
@@ -54,9 +54,9 @@ class VectorPage(ScrollableFrame):
         self._gene: str = ""
         self._gene_name: str = ""
         self._construct_name: str = ""
-        self._vector_meta: dict[str, Any] = {}
+        self._plasmid_meta: dict[str, Any] = {}
 
-        heading = QLabel("Vector / Plasmid — Gene Insertion")
+        heading = QLabel("Plasmid — Gene Insertion")
         heading.setProperty("role", "heading")
         heading.setStyleSheet(f"color: {palette.fg};")
         layout.addWidget(heading, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -65,9 +65,9 @@ class VectorPage(ScrollableFrame):
         controls = QWidget()
         ctrl = QHBoxLayout(controls)
         ctrl.setContentsMargins(0, 0, 0, 0)
-        upload = QPushButton("Upload vector map")
+        upload = QPushButton("Upload plasmid map")
         upload.setCursor(Qt.CursorShape.PointingHandCursor)
-        upload.clicked.connect(self._upload_vector)
+        upload.clicked.connect(self._upload_plasmid)
         ctrl.addWidget(upload)
         self._gene_label = QLabel("Gene: not loaded")
         self._gene_label.setStyleSheet(f"color: {palette.fg_secondary};")
@@ -85,7 +85,7 @@ class VectorPage(ScrollableFrame):
         ctrl.addWidget(self._back_button)
         layout.addWidget(controls)
 
-        self._status_label = QLabel("Upload a vector/plasmid map to begin.")
+        self._status_label = QLabel("Upload a plasmid map to begin.")
         self._status_label.setStyleSheet(f"color: {palette.fg_secondary};")
         self._status_label.setWordWrap(True)
         layout.addWidget(self._status_label, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -94,7 +94,7 @@ class VectorPage(ScrollableFrame):
         from primut.gui.theme import scale_factor
 
         map_size = round(560 * scale_factor())
-        self._map = VectorMapWidget()
+        self._map = PlasmidMapWidget()
         self._map.set_show_bases(True)
         self._map.setFixedSize(map_size, map_size)
         self._map.position_selected.connect(self._on_position_selected)
@@ -154,7 +154,7 @@ class VectorPage(ScrollableFrame):
             self._gene_name = gene_name or "WT gene"
             self._gene_label.setText(f"Gene: {self._gene_name}  ({len(gene)} bp)")
             self._status_label.setText(
-                f"Loaded gene {self._gene_name!r}. Upload a vector and click the map to set the insertion point."
+                f"Loaded gene {self._gene_name!r}. Upload a plasmid and click the map to set the insertion point."
             )
         else:
             self._gene = ""
@@ -200,33 +200,33 @@ class VectorPage(ScrollableFrame):
         return dna, wt_label
 
     # ------------------------------------------------------------------
-    # Vector upload + selection
+    # Plasmid upload + selection
     # ------------------------------------------------------------------
 
-    def _upload_vector(self) -> None:
-        """Open a file picker and load a plasmid/vector map at full size."""
-        from primut.core import vector_map
+    def _upload_plasmid(self) -> None:
+        """Open a file picker and load a plasmid map at full size."""
+        from primut.core import plasmid_map
 
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Upload Vector / Plasmid Map",
+            "Upload Plasmid Map",
             "",
-            "Vector maps (*.gb *.gbk *.genbank *.embl *.fasta *.fa *.fna);;All files (*)",
+            "Plasmid maps (*.gb *.gbk *.genbank *.embl *.fasta *.fa *.fna);;All files (*)",
         )
         if not path:
             return
         try:
-            plasmid = vector_map.parse_plasmid(path)
+            plasmid = plasmid_map.parse_plasmid(path)
         except Exception as exc:
-            self._status_label.setText(f"Could not parse vector map: {exc}")
+            self._status_label.setText(f"Could not parse plasmid map: {exc}")
             return
         self._enter_selection_mode(plasmid)
         self._status_label.setText(
-            f"Loaded vector {plasmid.name!r} ({plasmid.length} bp). Click the map to set the insertion point."
+            f"Loaded plasmid {plasmid.name!r} ({plasmid.length} bp). Click the map to set the insertion point."
         )
 
     def _enter_selection_mode(self, plasmid: Plasmid) -> None:
-        """Show the vector in selection mode (bases on, no gene arc)."""
+        """Show the plasmid in selection mode (bases on, no gene arc)."""
         self._plasmid = plasmid
         self._map.set_plasmid(plasmid)
         self._map.set_show_bases(True)
@@ -235,7 +235,7 @@ class VectorPage(ScrollableFrame):
         self._insert_button.setVisible(True)
         self._insert_button.setEnabled(False)
         self._back_button.setVisible(False)
-        self._vector_meta = {}
+        self._plasmid_meta = {}
 
     def _on_position_selected(self, position: int) -> None:
         """Record the insertion point and enable the insert button."""
@@ -246,11 +246,11 @@ class VectorPage(ScrollableFrame):
             )
 
     def _back_to_selection(self) -> None:
-        """Return to selection mode (keep the loaded vector, clear the result)."""
+        """Return to selection mode (keep the loaded plasmid, clear the result)."""
         if self._plasmid is not None:
             self._enter_selection_mode(self._plasmid)
             self._status_label.setText(
-                f"Vector {self._plasmid.name!r} loaded. Click the map to set the insertion point."
+                f"Plasmid {self._plasmid.name!r} loaded. Click the map to set the insertion point."
             )
 
     # ------------------------------------------------------------------
@@ -271,7 +271,7 @@ class VectorPage(ScrollableFrame):
         plasmid = self._plasmid
         gene = self._gene
         gene_name = self._gene_name or "gene"
-        # The full construct: the vector with the gene spliced in at the position.
+        # The full construct: the plasmid with the gene spliced in at the position.
         seq = plasmid.sequence
         if plasmid.is_circular:
             construct_dna = seq[:position] + gene + seq[position:]
@@ -280,7 +280,7 @@ class VectorPage(ScrollableFrame):
             construct_dna = seq[:position] + gene + seq[position:]
         construct_name = f"{plasmid.name}_{gene_name}_pos{position + 1}"
         description = (
-            f"Full-length vector {plasmid.name} including the WT gene {gene_name} "
+            f"Full-length plasmid {plasmid.name} including the WT gene {gene_name} "
             f"(inserted at position {position + 1})."
         )
         meta = {
@@ -292,25 +292,25 @@ class VectorPage(ScrollableFrame):
             "is_circular": plasmid.is_circular,
             "construct_length": len(construct_dna),
         }
-        # Store in the DNA sequence table (role = vector) so it is available in the
+        # Store in the DNA sequence table (role = plasmid) so it is available in the
         # sequence databank and can be re-opened full-screen. Idempotent by name.
         if wt_io.get_wt_sequence(self._app.engine, construct_name) is None:
-            wt_io.add_vector_construct(
+            wt_io.add_plasmid_construct(
                 self._app.engine,
                 construct_name,
                 construct_dna,
                 description=description,
-                vector_meta=json.dumps(meta),
+                plasmid_meta=json.dumps(meta),
             )
 
         self._construct_name = construct_name
-        self._vector_meta = meta
+        self._plasmid_meta = meta
         self._show_result(construct_dna, position, len(gene), gene_name)
         self._status_label.setText(
             f"Inserted {gene_name!r} at position {position + 1}. Stored as {construct_name!r} "
-            f"({len(construct_dna)} bp, role=vector). Double-click it in the databank to re-open."
+            f"({len(construct_dna)} bp, role=plasmid). Double-click it in the databank to re-open."
         )
-        self._app.status(f"Vector construct {construct_name!r} stored.")
+        self._app.status(f"Plasmid construct {construct_name!r} stored.")
 
     def _show_result(self, construct_dna: str, gene_start: int, gene_length: int, gene_name: str) -> None:
         """Render the result view: plasmid + gene arc, DNA and protein underneath."""
@@ -318,15 +318,15 @@ class VectorPage(ScrollableFrame):
         from primut.io import wt_io
         from primut.io.db import get_session
 
-        # Rebuild a Plasmid view of the *original* vector (without the gene) so the
+        # Rebuild a Plasmid view of the *original* plasmid (without the gene) so the
         # map can draw the backbone + the gene arc. We reconstruct the original
         # sequence by removing the inserted gene from the construct.
-        meta = self._vector_meta
+        meta = self._plasmid_meta
         original = construct_dna[:gene_start] + construct_dna[gene_start + gene_length :]
-        from primut.core.vector_map import Plasmid
+        from primut.core.plasmid_map import Plasmid
 
         plasmid = Plasmid(
-            name=meta.get("plasmid_name", "vector"), sequence=original, is_circular=meta.get("is_circular", True)
+            name=meta.get("plasmid_name", "plasmid"), sequence=original, is_circular=meta.get("is_circular", True)
         )
         self._plasmid = plasmid
         self._map.set_plasmid(plasmid)
@@ -354,9 +354,9 @@ class VectorPage(ScrollableFrame):
 
     def open_construct(self, name: str) -> bool:
         """
-        Open a stored vector construct in full-screen result mode.
+        Open a stored plasmid construct in full-screen result mode.
 
-        :param name: the construct name (a ``role="vector"`` DNA sequence).
+        :param name: the construct name (a ``role="plasmid"`` DNA sequence).
         :return: ``True`` if the construct was found and shown.
         """
         from primut.io import wt_io
@@ -365,18 +365,18 @@ class VectorPage(ScrollableFrame):
         if seq is None or not seq.dna:
             return False
         try:
-            meta = json.loads(seq.vector_meta or "{}")
+            meta = json.loads(seq.plasmid_meta or "{}")
         except (ValueError, TypeError):
             meta = {}
         if not meta:
-            self._status_label.setText(f"Vector {name!r} has no insertion metadata; showing its DNA only.")
+            self._status_label.setText(f"Plasmid {name!r} has no insertion metadata; showing its DNA only.")
             self._result_title.setText(f"Construct: {name}  ·  {len(seq.dna)} bp")
             self._dna_display.set_content(_wrap(seq.dna, 80))
             self._result_frame.setVisible(True)
             return True
 
+        from primut.core.plasmid_map import Plasmid
         from primut.core.sequence import translate_dna_to_protein
-        from primut.core.vector_map import Plasmid
 
         construct_dna = seq.dna
         gene_start = int(meta.get("insertion_position", 0))
@@ -384,7 +384,7 @@ class VectorPage(ScrollableFrame):
         gene_name = str(meta.get("gene_name", "gene"))
         original = construct_dna[:gene_start] + construct_dna[gene_start + gene_length :]
         plasmid = Plasmid(
-            name=str(meta.get("plasmid_name", "vector")),
+            name=str(meta.get("plasmid_name", "plasmid")),
             sequence=original,
             is_circular=bool(meta.get("is_circular", True)),
         )
@@ -393,7 +393,7 @@ class VectorPage(ScrollableFrame):
         self._map.set_show_bases(True)
         self._map.set_inserted_gene(gene_start, gene_start + gene_length, _GENE_ARC_COLOR, gene_name)
         self._construct_name = name
-        self._vector_meta = meta
+        self._plasmid_meta = meta
         table = int(self._app.config_manager.get_config().translation_table)
         try:
             protein = translate_dna_to_protein(construct_dna, table=table)
@@ -406,8 +406,8 @@ class VectorPage(ScrollableFrame):
         self._result_frame.setVisible(True)
         self._insert_button.setVisible(False)
         self._back_button.setVisible(True)
-        self._status_label.setText(f"Showing vector construct {name!r}.")
-        self._app.status(f"Opened vector {name!r}.")
+        self._status_label.setText(f"Showing plasmid construct {name!r}.")
+        self._app.status(f"Opened plasmid {name!r}.")
         return True
 
 

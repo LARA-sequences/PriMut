@@ -34,10 +34,10 @@ class Config:
     residue_color_scheme: str = "classic"
     # Colour scheme for the variant alignment view (see alignment_colors.py).
     alignment_color_scheme: str = "residue"
-    # Length (bp) of the vector flank used for the first/last primers when a
-    # gene is inserted into a plasmid/vector (see vector_map.py). 30 bp matches
-    # the default CDS flank convention.
-    vector_flank_bases: int = 30
+    # Length (bp) of the plasmid flank used for the first/last primers when a
+    # gene is inserted into a plasmid (see plasmid_map.py). 30 bp matches the
+    # default CDS flank convention.
+    plasmid_flank_bases: int = 30
 
 
 def _default_config_dir() -> Path:
@@ -69,7 +69,11 @@ class ConfigManager:
             return Config()
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-            return Config(**{k: v for k, v in raw.items() if k in Config.__dataclass_fields__})
+            data = {k: v for k, v in raw.items() if k in Config.__dataclass_fields__}
+            # Backward-compat: the plasmid-flank field was formerly "vector_flank_bases".
+            if "plasmid_flank_bases" not in data and "vector_flank_bases" in raw:
+                data["plasmid_flank_bases"] = raw["vector_flank_bases"]
+            return Config(**data)
         except (ValueError, TypeError):
             return Config()
 

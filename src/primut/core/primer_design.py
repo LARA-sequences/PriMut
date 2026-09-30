@@ -424,24 +424,24 @@ class PrimerGenerator:
         mutations: list[Mutation] | list[str] | list[list[Mutation]] | None = None,
     ) -> list[PrimerSet]:
         """
-        Design primers for inserting ``gene_cds`` into a vector at a junction.
+        Design primers for inserting ``gene_cds`` into a plasmid at a junction.
 
-        The gene CDS is flanked by the real vector DNA (the sequence immediately
+        The gene CDS is flanked by the real plasmid DNA (the sequence immediately
         upstream and downstream of the insertion site), and the FIRST and LAST
-        primers span the gene↔vector junctions: the forward primer carries the
-        upstream vector tail and the reverse primer carries the downstream vector
+        primers span the gene↔plasmid junctions: the forward primer carries the
+        upstream plasmid tail and the reverse primer carries the downstream plasmid
         tail. The **DNA sequence is the single source of truth** — the gene and
         the flanks are nucleotide strings and no amino-acid sequence is used.
 
         With mutations, the standard mutation-primer design is run on the
         combined ``upstream + gene + downstream`` template, so the upstream-most
-        (first) and downstream-most (last) primer sets extend into the vector
+        (first) and downstream-most (last) primer sets extend into the plasmid
         flanks. Without mutations, a single junction primer pair is returned
         (the classic cloning forward/reverse primers).
 
         :param gene_cds: the target gene CDS (DNA, including start and stop).
-        :param upstream_flank: vector DNA immediately upstream of the insertion site.
-        :param downstream_flank: vector DNA immediately downstream of it.
+        :param upstream_flank: plasmid DNA immediately upstream of the insertion site.
+        :param downstream_flank: plasmid DNA immediately downstream of it.
         :param mutations: optional mutations relative to the gene (protein coords).
         :return: a list of :class:`PrimerSet` (at least one).
         """
