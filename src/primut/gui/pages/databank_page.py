@@ -8,12 +8,16 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -52,6 +56,11 @@ class DatabankPage(ScrollableFrame):
         self._project_rows: list[QWidget] = []
         self._selection: dict[str, bool] = {}
         self._current_project: str | None = None  # None => showing the project list
+        # View state: which of the three views (variants / protein / dna) is active,
+        # and the (label, display_text) rows backing the current view's list widget.
+        self._view: str = "variants"  # "variants" | "protein" | "dna"
+        self._view_rows: list[tuple[str, str]] = []  # (label, text shown in the row)
+        self._view_sequences: dict[str, str] = {}  # label -> full sequence (for export)
         self._build()
         self._show_project_list()
 
@@ -61,6 +70,8 @@ class DatabankPage(ScrollableFrame):
 
     def _build(self) -> None:
         """Build the databank widgets."""
+        from primut.gui.theme import scale_factor
+
         layout = self.layout()
         palette = self._app.active_palette
 
@@ -91,6 +102,41 @@ class DatabankPage(ScrollableFrame):
         nav_layout.addWidget(self._dna_toggle)
         nav_layout.addWidget(self._clear_button)
         layout.addWidget(nav)
+
+        # View selector: Variants / Protein / DNA (mutually exclusive) + Export.
+        view_row = QWidget()
+        self._view_row_widget = view_row
+        view_row_layout = QHBoxLayout(view_row)
+        view_row_layout.setContentsMargins(0, 4, 0, 4)
+        view_row_layout.setSpacing(6)
+        view_row_layout.addWidget(QLabel("View:"))
+        for text, key in (("Variants", "variants"), ("Protein", "protein"), ("DNA", "dna")):
+            button = QPushButton(text)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setCheckable(True)
+            button.setChecked(key == self._view)
+            button.clicked.connect(lambda _c=False, k=key: self._set_view(k))
+            setattr(self, f"_view_btn_{key}", button)
+            view_row_layout.addWidget(button)
+        self._export_button = QPushButton("Export")
+        self._export_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._export_button.setToolTip("Export the selected rows as CSV (Variants view) or FASTA (Protein / DNA view).")
+        self._export_button.clicked.connect(self._export_view)
+        view_row_layout.addWidget(self._export_button)
+        view_row_layout.addStretch(1)
+        layout.addWidget(view_row)
+
+        # The selectable view list (variants / protein / dna rows). Shift-click multi-selects.
+        self._view_list = QListWidget()
+        self._view_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self._view_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._view_list.setStyleSheet("font-family: monospace;")
+        view_scroll = QScrollArea()
+        view_scroll.setWidget(self._view_list)
+        view_scroll.setWidgetResizable(True)
+        view_scroll.setFixedHeight(round(360 * scale_factor()))
+        self._view_list_frame = view_scroll
+        layout.addWidget(view_scroll)
 
         # Project list (shown when no project is selected).
         self._list_frame = QFrame()
@@ -171,6 +217,8 @@ class DatabankPage(ScrollableFrame):
         self._detail_frame.hide()
         self._back_button.hide()
         self._clear_button.hide()
+        self._view_row_widget.hide()
+        self._view_list_frame.hide()
         self._project_title.setText("Projects")
         self._refresh_projects()
 
@@ -197,6 +245,9 @@ class DatabankPage(ScrollableFrame):
         self._dna_toggle.setChecked(False)
         self._dna_toggle.setEnabled(self._alignment.dna_available())
         self._dna_toggle.setText("DNA")
+        self._view_row_widget.show()
+        self._view_list_frame.show()
+        self._refresh_view()
         self._refresh_variants()
 
     def _on_dna_toggled(self, checked: bool) -> None:
@@ -211,6 +262,132 @@ class DatabankPage(ScrollableFrame):
         else:
             self._alignment.set_mode("protein")
             self._dna_toggle.setText("DNA")
+
+    # ------------------------------------------------------------------
+    # Selectable views: variants / protein / dna + export
+    # ------------------------------------------------------------------
+
+    def _set_view(self, key: str) -> None:
+        """
+        Switch the active selectable view.
+
+        :param key: one of ``"variants"``, ``"protein"``, ``"dna"``.
+        :return: None.
+        """
+        if key not in ("variants", "protein", "dna"):
+            return
+        self._view = key
+        for k in ("variants", "protein", "dna"):
+            getattr(self, f"_view_btn_{k}").setChecked(k == key)
+        self._refresh_view()
+
+    def _view_data(self) -> list[tuple[str, str]]:
+        """
+        Build the ``(label, display_text)`` rows for the active view.
+
+        - Variants: each row is the variant label + its comma-separated mutations.
+        - Protein / DNA: each row is the label + the variant's full sequence.
+
+        :return: the rows for the active view.
+        """
+        if self._current_project is None:
+            return []
+        variants = self._project_variants()
+        if self._view == "variants":
+            return [(v.label, f"{v.label}, {v.mutations or '(none)'}") for v in variants]
+        protein_rows, dna_rows = self._build_alignment(self._current_project)
+        rows = protein_rows if self._view == "protein" else dna_rows
+        # Preserve the (search-filtered) order of _project_variants.
+        order = [v.label for v in variants]
+        by_label = dict(rows)
+        return [(label, f"{label}: {by_label.get(label, '')}") for label in order if by_label.get(label)]
+
+    def _refresh_view(self) -> None:
+        """Rebuild the active view's selectable list (shift-click multi-select)."""
+        rows = self._view_data()
+        self._view_rows = rows
+        self._view_sequences = {}
+        if self._current_project is None:
+            self._view_list.clear()
+            self._export_button.setEnabled(False)
+            return
+        # The full sequence per label (for export) — the display text is "label: seq".
+        for label, display in rows:
+            seq = display.split(": ", 1)[1] if ": " in display else ""
+            self._view_sequences[label] = seq
+        self._view_list.blockSignals(True)
+        self._view_list.clear()
+        for label, display in rows:
+            item = QListWidgetItem(display)
+            item.setData(Qt.ItemDataRole.UserRole, label)
+            self._view_list.addItem(item)
+        self._view_list.blockSignals(False)
+        self._export_button.setEnabled(bool(rows))
+
+    def _selected_view_labels(self) -> list[str]:
+        """Return the labels of the currently selected rows (in list order)."""
+        labels: list[str] = []
+        for item in self._view_list.selectedItems():
+            label = item.data(Qt.ItemDataRole.UserRole)
+            if label is not None:
+                labels.append(label)
+        return labels
+
+    def _export_view(self) -> None:
+        """
+        Export the selected rows according to the active view.
+
+        - Variants → CSV (columns: name, mutations)
+        - Protein  → FASTA (the full protein sequences)
+        - DNA      → FASTA (the full DNA sequences)
+
+        With no rows selected, all rows of the current view are exported.
+        """
+        if self._current_project is None:
+            return
+        import csv
+        from pathlib import Path
+
+        from primut.io.fasta import write_fasta
+
+        selected = self._selected_view_labels()
+        if not selected:
+            selected = [label for label, _ in self._view_rows]
+        if not selected:
+            self._status_message("Nothing to export (no variants in the current view).")
+            return
+
+        if self._view == "variants":
+            default = f"{self._current_project or 'variants'}_variants.csv"
+            path, _ = QFileDialog.getSaveFileName(self, "Export Variants CSV", default, "CSV (*.csv)")
+            if not path:
+                return
+            # Mutations come from the variant rows (label, "label, mutations").
+            display_by_label = dict(self._view_rows)
+            with Path(path).open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["name", "mutations"])
+                for label in selected:
+                    text = display_by_label.get(label, label)
+                    mutations = text.split(", ", 1)[1] if ", " in text else ""
+                    writer.writerow([label, mutations])
+            self._status_message(f"Exported {len(selected)} variant(s) to {Path(path).name}.")
+            return
+
+        # Protein / DNA → FASTA.
+        default = f"{self._current_project or 'variants'}_{self._view}.fasta"
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export {self._view.title()} FASTA", default, "FASTA (*.fasta *.fa)"
+        )
+        if not path:
+            return
+        records = [(label, self._view_sequences.get(label, "")) for label in selected]
+        write_fasta(records, path)
+        self._status_message(f"Exported {len(selected)} {self._view} sequence(s) to {Path(path).name}.")
+
+    def _status_message(self, message: str) -> None:
+        """Show a transient status message in the app status bar."""
+        self._app.status(message)
 
     def _current_alignment_scheme(self) -> AlignmentColorScheme:
         """Return the configured alignment colour scheme."""

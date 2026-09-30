@@ -1561,6 +1561,133 @@ def test_databank_project_shows_alignment(app_instance, qapp, template_dna) -> N
     assert not db._list_frame.isHidden()
 
 
+def test_databank_view_buttons_present(app_instance, qapp) -> None:
+    """The databank page exposes the three view buttons + an Export button."""
+    db = app_instance._page("DatabankPage")
+    for key in ("variants", "protein", "dna"):
+        assert getattr(db, f"_view_btn_{key}") is not None
+    assert db._export_button is not None
+    # The variants view is the default.
+    assert db._view == "variants"
+
+
+def test_databank_variants_view_rows(app_instance, qapp, template_dna) -> None:
+    """The variants view shows each variant's name + comma-separated mutations."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A"), ("A-02", "R4K")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+    assert db._view == "variants"
+    assert db._view_list.count() == 2
+    texts = [db._view_list.item(i).text() for i in range(db._view_list.count())]
+    assert any("A-01, K2N,L3A" in t for t in texts)
+    assert any("A-02, R4K" in t for t in texts)
+
+
+def test_databank_protein_view_full_sequences(app_instance, qapp, template_dna) -> None:
+    """The protein view shows each variant's full protein sequence."""
+    from primut.core.variant_sequence import apply_mutations_to_protein, wt_protein
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    db._set_view("protein")
+    qapp.processEvents()
+    table = int(app_instance.config_manager.get_config().translation_table)
+    wt = wt_protein(template_dna, table=table)
+    assert db._view_list.count() == 2
+    texts = [db._view_list.item(i).text() for i in range(db._view_list.count())]
+    # Each row is "label: <full protein>".
+    for t in texts:
+        assert ": " in t
+    # The A-01 protein (WT with K2N) is present in full.
+    a01 = apply_mutations_to_protein(wt, "K2N")
+    assert any(a01 in t for t in texts)
+    assert any(t.startswith("A-01: ") for t in texts)
+
+
+def test_databank_dna_view_full_sequences(app_instance, qapp, template_dna) -> None:
+    """The DNA view shows each variant's full DNA sequence."""
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    db._set_view("dna")
+    qapp.processEvents()
+    assert db._view == "dna"
+    assert db._view_list.count() == 1
+    text = db._view_list.item(0).text()
+    # The full DNA (WT template with the mutation's codon changed) is present.
+    assert text.startswith("A-01: ")
+    seq = text.split(": ", 1)[1]
+    assert len(seq) == len(template_dna)
+
+
+def test_databank_view_selection_and_export_variants_csv(
+    app_instance, qapp, template_dna, monkeypatch, tmp_path
+) -> None:
+    """Selecting variants rows and exporting yields a name,mutations CSV."""
+    from PySide6.QtWidgets import QFileDialog
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A"), ("A-02", "R4K")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+    # Select both rows.
+    db._view_list.selectAll()
+    out = tmp_path / "variants.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(out), ""))
+    db._export_view()
+    qapp.processEvents()
+    import csv
+
+    with out.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.reader(handle))
+    assert rows[0] == ["name", "mutations"]
+    body = {r[0]: r[1] for r in rows[1:]}
+    assert body == {"A-01": "K2N,L3A", "A-02": "R4K"}
+
+
+def test_databank_view_export_protein_and_dna_fasta(app_instance, qapp, template_dna, monkeypatch, tmp_path) -> None:
+    """Exporting the protein / dna views yields FASTA with the full sequences."""
+    from PySide6.QtWidgets import QFileDialog
+
+    from primut.core.variant_sequence import apply_mutations_to_protein, wt_protein
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N")])
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    qapp.processEvents()
+
+    # Protein FASTA.
+    db._set_view("protein")
+    qapp.processEvents()
+    db._view_list.selectAll()
+    protein_out = tmp_path / "protein.fasta"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(protein_out), ""))
+    db._export_view()
+    qapp.processEvents()
+    table = int(app_instance.config_manager.get_config().translation_table)
+    expected_protein = apply_mutations_to_protein(wt_protein(template_dna, table=table), "K2N")
+    from primut.io.fasta import read_fasta
+
+    records = read_fasta(protein_out)
+    assert [h for h, _ in records] == ["A-01"]
+    assert [s for _, s in records] == [expected_protein]
+
+    # DNA FASTA.
+    db._set_view("dna")
+    qapp.processEvents()
+    db._view_list.selectAll()
+    dna_out = tmp_path / "dna.fasta"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(dna_out), ""))
+    db._export_view()
+    qapp.processEvents()
+    records = read_fasta(dna_out)
+    assert [h for h, _ in records] == ["A-01"]
+    # The DNA is the full template with the K2N codon applied (same length).
+    assert len(records[0][1]) == len(template_dna)
+
+
 def test_alignment_column_selection_fade_and_clear(app_instance, qapp, template_dna) -> None:
     """Selecting columns de-emphasises the rest; Clear selection restores it."""
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
