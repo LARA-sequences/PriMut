@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -138,12 +141,29 @@ class DatabankPage(ScrollableFrame):
         self._view_list_frame = view_scroll
         layout.addWidget(view_scroll)
 
-        # Project list (shown when no project is selected).
+        # Project selection table (shown when no project is selected).
         self._list_frame = QFrame()
         self._list_layout = QVBoxLayout(self._list_frame)
         self._list_layout.setContentsMargins(0, 0, 0, 0)
         self._list_layout.setSpacing(4)
-        layout.addWidget(self._list_frame)
+        self._list_hint = QLabel("")
+        self._list_hint.setStyleSheet(f"color: {palette.fg_secondary};")
+        self._list_hint.setWordWrap(True)
+        self._list_layout.addWidget(self._list_hint)
+        self._project_table = QTableWidget(0, 5)
+        self._project_table.setHorizontalHeaderLabels(["Project", "Variants", "Mutations", "Source", "Updated"])
+        self._project_table.verticalHeader().setVisible(False)
+        self._project_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._project_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._project_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self._project_table.setShowGrid(False)
+        self._project_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._project_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self._project_table.horizontalHeader().setStretchLastSection(True)
+        self._project_table.itemDoubleClicked.connect(self._on_project_row_double_clicked)
+        self._project_table.itemClicked.connect(self._on_project_row_clicked)
+        self._list_layout.addWidget(self._project_table, 1)
+        layout.addWidget(self._list_frame, 1)
 
         # Project detail: alignment + variant management (shown when selected).
         self._detail_frame = QFrame()
@@ -454,35 +474,56 @@ class DatabankPage(ScrollableFrame):
     # ------------------------------------------------------------------
 
     def _refresh_projects(self) -> None:
-        """Rebuild the project list from the databank."""
+        """Rebuild the project-selection table from the databank."""
         from primut.io import databank_io
 
-        for row in self._project_rows:
-            row.setParent(None)
         self._project_rows = []
-        projects = databank_io.list_projects(self._app.engine)
-        palette = self._app.active_palette
-        if not projects:
-            hint = QLabel("No projects yet. Run a workflow on the New Project page to create one.")
-            hint.setWordWrap(True)
-            hint.setStyleSheet(f"color: {palette.fg_secondary};")
-            self._list_layout.addWidget(hint)
-            self._project_rows.append(hint)
-            self.update()
-            return
-        for project, count in projects:
-            display = project if project else "(unassigned)"
-            button = QPushButton(f"{display}   ·   {count} variant(s)")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setStyleSheet(
-                f"QPushButton {{ text-align: left; padding: 8px; border: 1px solid {palette.border}; "
-                f"border-radius: 6px; background: {palette.bg_secondary}; color: {palette.fg}; }}"
-                f"QPushButton:hover {{ border-color: {palette.accent}; }}"
-            )
-            button.clicked.connect(lambda _c=False, p=project: self._show_project(p))
-            self._list_layout.addWidget(button)
-            self._project_rows.append(button)
+        summaries = databank_io.project_summaries(self._app.engine)
+        self._project_table.setRowCount(len(summaries))
+        for row, summary in enumerate(summaries):
+            name = str(summary["name"]) or "(unassigned)"
+            values = [
+                name,
+                str(summary["variants"]),
+                str(summary["mutations"]),
+                str(summary["source"]) or "—",
+                self._format_updated(summary["updated"]),
+            ]
+            for col, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setData(Qt.ItemDataRole.UserRole, summary["name"])  # the real project key
+                if col == 0:
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self._project_table.setItem(row, col, item)
+        self._list_hint.setText(
+            ""
+        ) if summaries else "No projects yet. Run a workflow on the New Project page to create one."
+        self._list_hint.setVisible(not summaries)
         self.update()
+
+    def _format_updated(self, updated: object) -> str:
+        """Render a project's last-updated timestamp as a short date string."""
+        from datetime import datetime
+
+        if not isinstance(updated, datetime):
+            return "—"
+        return updated.strftime("%Y-%m-%d %H:%M")
+
+    def _on_project_row_clicked(self, item: QTableWidgetItem) -> None:
+        """Open the project when its row is clicked (single click)."""
+        self._open_project_from_row(item)
+
+    def _on_project_row_double_clicked(self, item: QTableWidgetItem) -> None:
+        """Open the project when its row is double-clicked."""
+        self._open_project_from_row(item)
+
+    def _open_project_from_row(self, item: QTableWidgetItem) -> None:
+        """Open the project stored in the row's UserRole data."""
+        project = item.data(Qt.ItemDataRole.UserRole)
+        if project is not None:
+            self._show_project(str(project))
 
     # ------------------------------------------------------------------
     # Variant management (for the selected project)

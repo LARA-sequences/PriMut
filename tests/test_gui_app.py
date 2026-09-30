@@ -1541,18 +1541,58 @@ def test_correction_save_stores_construct_for_reiteration(app_instance, qapp, te
 
 
 def test_databank_lists_projects(app_instance, qapp, template_dna) -> None:
-    """The databank page first lists the distinct projects with counts."""
+    """The databank page first lists the distinct projects in a table with counts."""
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
     _seed_project_variants(app_instance, template_dna, "Beta", [("B-01", "K5R")])
     db = app_instance._page("DatabankPage")
     db._refresh_projects()
     qapp.processEvents()
-    texts = [w.text() for w in db._project_rows if hasattr(w, "text") and "No projects" not in w.text()]
-    assert any("Alpha" in t and "2" in t for t in texts), texts
-    assert any("Beta" in t and "1" in t for t in texts), texts
-    # The project list is shown, the detail/alignment is hidden.
+    table = db._project_table
+    assert table.rowCount() == 2
+    # Gather each row as (project, variants, mutations) cells.
+    rows = [
+        (
+            table.item(r, 0).text(),
+            table.item(r, 1).text(),
+            table.item(r, 2).text(),
+        )
+        for r in range(table.rowCount())
+    ]
+    assert any(name == "Alpha" and variants == "2" for name, variants, _ in rows), rows
+    assert any(name == "Beta" and variants == "1" for name, variants, _ in rows), rows
+    # Alpha has 3 individual mutations (K2N, L3A, K5R is Beta's); Alpha's are K2N + L3A.
+    alpha_row = next(r for r in rows if r[0] == "Alpha")
+    assert alpha_row[2] == "2"
+    # The project table is shown, the detail/alignment is hidden.
     assert not db._list_frame.isHidden()
     assert db._detail_frame.isHidden()
+
+
+def test_databank_project_table_columns_and_open(app_instance, qapp, template_dna) -> None:
+    """The project table shows source + updated columns; a row click opens the project."""
+    from primut.io import databank_io
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    db = app_instance._page("DatabankPage")
+    db._refresh_projects()
+    qapp.processEvents()
+    table = db._project_table
+    # Headers are the five tabular columns.
+    headers = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
+    assert headers == ["Project", "Variants", "Mutations", "Source", "Updated"]
+    # The source column reflects the WT label and the updated column is a date string.
+    source = table.item(0, 3).text()
+    updated = table.item(0, 4).text()
+    assert source == "Alpha"  # wt_label defaults to the project name in the seed helper
+    assert "-" in updated  # a rendered date
+    # Clicking the row opens that project.
+    db._on_project_row_clicked(table.item(0, 0))
+    qapp.processEvents()
+    assert db._current_project == "Alpha"
+    # project_summaries is newest-first and includes the mutation total.
+    summaries = databank_io.project_summaries(app_instance.engine)
+    assert summaries[0]["name"] == "Alpha"
+    assert summaries[0]["mutations"] == 2
 
 
 def test_databank_project_shows_alignment(app_instance, qapp, template_dna) -> None:

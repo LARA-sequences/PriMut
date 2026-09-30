@@ -155,6 +155,39 @@ def list_projects(engine: Engine) -> list[tuple[str, int]]:
     return sorted(counts.items())
 
 
+def project_summaries(engine: Engine) -> list[dict[str, object]]:
+    """
+    Summarise each project for the project-selection view.
+
+    For every project (and the unassigned group) this returns a dict with:
+    ``name`` (the project label, or ``""`` for unassigned), ``variants`` (the
+    number of variants), ``mutations`` (the total number of individual mutations
+    across the project's variants), ``source`` (the most common WT label, e.g. a
+    PDB / UniProt identifier, or ``""``), and ``updated`` (the newest variant's
+    ``created_at``).
+
+    :param engine: the database engine.
+    :return: one summary dict per project, ordered by ``updated`` (newest first).
+    """
+    with get_session(engine) as session:
+        variants = session.exec(select(Variant)).all()
+    grouped: dict[str, list[Variant]] = {}
+    for variant in variants:
+        grouped.setdefault(variant.project or "", []).append(variant)
+    summaries: list[dict[str, object]] = []
+    for name, members in grouped.items():
+        # The most common WT label (the sequence source) across the project.
+        wt_labels = [v.wt_label for v in members if v.wt_label]
+        source = max(set(wt_labels), key=wt_labels.count) if wt_labels else ""
+        mutation_total = sum(len([m for m in (v.mutations or "").split(",") if m.strip()]) for v in members)
+        updated = max((v.created_at for v in members), default=datetime.min)
+        summaries.append(
+            {"name": name, "variants": len(members), "mutations": mutation_total, "source": source, "updated": updated}
+        )
+    summaries.sort(key=lambda s: cast("datetime", s["updated"]), reverse=True)
+    return summaries
+
+
 def latest_project(engine: Engine) -> str | None:
     """
     Return the most recently added project (by its newest variant).
