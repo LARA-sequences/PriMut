@@ -2,7 +2,7 @@
   "version": 2,
   "sessionId": "session-21778da9-8982-4613-a5e3-3f5d11a2a103",
   "cwd": "/lair/source/projects/science/bioinformatics/primut",
-  "updatedAt": 1790075109684,
+  "updatedAt": 1790752681403,
   "checkpoints": [
     {
       "turn": 1,
@@ -524,6 +524,127 @@
       "after": {
         "commit": "07d37aca9b99d5dbb9424d118c2487e08fb7f866",
         "time": 1790075109350
+      }
+    },
+    {
+      "turn": 40,
+      "commit": "7a96a0332c545cf1a575e61b4bbd8bed47b537fc",
+      "parent": "07d37aca9b99d5dbb9424d118c2487e08fb7f866",
+      "time": 1790325296103,
+      "untracked": [],
+      "truncated": false
+    },
+    {
+      "turn": 41,
+      "commit": "7a96a0332c545cf1a575e61b4bbd8bed47b537fc",
+      "parent": "7a96a0332c545cf1a575e61b4bbd8bed47b537fc",
+      "time": 1790334385895,
+      "untracked": [],
+      "truncated": false
+    },
+    {
+      "turn": 42,
+      "commit": "7a96a0332c545cf1a575e61b4bbd8bed47b537fc",
+      "parent": "7a96a0332c545cf1a575e61b4bbd8bed47b537fc",
+      "time": 1790334426519,
+      "untracked": [],
+      "truncated": false
+    },
+    {
+      "turn": 43,
+      "commit": "cd458f84932941206653a78ddec275bb2080dbf0",
+      "parent": "7a96a0332c545cf1a575e61b4bbd8bed47b537fc",
+      "time": 1790717534515,
+      "untracked": [
+        "mutagenesis_protocol.html",
+        "mutagenesis_protocol.pdf",
+        "primer_sets.json",
+        "protocol_data.json"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "8c029aff68db35d23f6766df9e2e4641fbdee670",
+        "time": 1790718539067
+      }
+    },
+    {
+      "turn": 44,
+      "commit": "8c029aff68db35d23f6766df9e2e4641fbdee670",
+      "parent": "8c029aff68db35d23f6766df9e2e4641fbdee670",
+      "time": 1790718539072,
+      "untracked": [
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "0dce08ba9dd2f50f9d0fabc722d44409054282ec",
+        "time": 1790719232322
+      }
+    },
+    {
+      "turn": 45,
+      "commit": "0dce08ba9dd2f50f9d0fabc722d44409054282ec",
+      "parent": "0dce08ba9dd2f50f9d0fabc722d44409054282ec",
+      "time": 1790719232329,
+      "untracked": [
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "015d90a91063b4ceefbda6f964bdef0469741ee9",
+        "time": 1790750802700
+      }
+    },
+    {
+      "turn": 46,
+      "commit": "015d90a91063b4ceefbda6f964bdef0469741ee9",
+      "parent": "015d90a91063b4ceefbda6f964bdef0469741ee9",
+      "time": 1790750802707,
+      "untracked": [
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "931b3ce1eacbe1af69da0dcf4ac2049d6c23b31c",
+        "time": 1790751605911
+      }
+    },
+    {
+      "turn": 47,
+      "commit": "931b3ce1eacbe1af69da0dcf4ac2049d6c23b31c",
+      "parent": "931b3ce1eacbe1af69da0dcf4ac2049d6c23b31c",
+      "time": 1790751605919,
+      "untracked": [
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "c853479cbf132b3daa9ff669053149ef1f26db74",
+        "time": 1790752262849
+      }
+    },
+    {
+      "turn": 48,
+      "commit": "c853479cbf132b3daa9ff669053149ef1f26db74",
+      "parent": "c853479cbf132b3daa9ff669053149ef1f26db74",
+      "time": 1790752262860,
+      "untracked": [
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "6d39579bf601a3baa90f8565fd91924c4c7cc25b",
+        "time": 1790752681273
       }
     }
   ],

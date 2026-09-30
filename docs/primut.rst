@@ -3,8 +3,8 @@ primut package
 
 .. automodule:: primut
    :members:
-   :show-inheritance:
    :undoc-members:
+   :show-inheritance:
 
 Subpackages
 -----------
@@ -24,45 +24,45 @@ primut.labels module
 
 .. automodule:: primut.labels
    :members:
-   :show-inheritance:
    :undoc-members:
+   :show-inheritance:
 
 primut.main module
 ------------------
 
 .. automodule:: primut.main
    :members:
-   :show-inheritance:
    :undoc-members:
+   :show-inheritance:
 
 primut.protocol module
 ----------------------
 
 .. automodule:: primut.protocol
    :members:
-   :show-inheritance:
    :undoc-members:
+   :show-inheritance:
 
 primut.protocol\_html module
 ----------------------------
 
 .. automodule:: primut.protocol_html
    :members:
-   :show-inheritance:
    :undoc-members:
+   :show-inheritance:
 
 primut.protocol\_model module
 -----------------------------
 
 .. automodule:: primut.protocol_model
    :members:
-   :show-inheritance:
    :undoc-members:
+   :show-inheritance:
 
 primut.protocol\_pdf module
 ---------------------------
 
 .. automodule:: primut.protocol_pdf
    :members:
-   :show-inheritance:
    :undoc-members:
+   :show-inheritance:
