@@ -446,6 +446,32 @@ def test_input_page_path_ii_insert_wt_saves_construct(app_instance, qapp) -> Non
     assert construct.dna == expected
     # The inserted WT is shown on the path I full map (visual confirmation).
     assert page._path1_plasmid_map.inserted_gene() is not None
+    # The variant-base indicator is set.
+    assert "path II" in page._base_status_label.text()
+
+
+def test_input_page_shown_refreshes_path_ii_gating(app_instance, qapp) -> None:
+    """ShowEvent captures the Plasmid-page insertion point and enables Insert WT."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    wt_dna = "ATG" + "GAA" * 8 + "TAA"
+    page._last_dna = wt_dna
+    page._plasmid = _test_plasmid()
+    page._insertion_position = None  # not set yet on this page
+    page._update_base_tab_state()
+    assert not page._path2_insert_btn.isEnabled()  # no position yet
+    # The user set the position on the full Plasmid page (simulated).
+    plasmid_page = app_instance._page("PlasmidPage")
+    plasmid_page._map.set_insertion_position(60)
+    # Returning to the New Project page (showEvent) captures it and enables Insert.
+    from PySide6.QtGui import QShowEvent
+
+    page.showEvent(QShowEvent())
+    qapp.processEvents()
+    assert page._insertion_position == 60
+    assert page._path2_insert_btn.isEnabled()
 
 
 def test_input_page_paths_i_ii_mutually_exclusive(app_instance, qapp) -> None:

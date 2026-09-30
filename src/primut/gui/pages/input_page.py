@@ -103,6 +103,12 @@ class InputPage(ScrollableFrame):
         self._base_tabs.addTab(self._build_path_iii_tab(palette, s), "3 · Mutation extractor")
         layout.addWidget(self._base_tabs)
 
+        # Variant-base status indicator: shown once Path I or II has set the base.
+        self._base_status_label = QLabel("")
+        self._base_status_label.setStyleSheet(f"color: {palette.fg_secondary};")
+        self._base_status_label.setWordWrap(True)
+        layout.addWidget(self._base_status_label)
+
         # Refresh the saved-sequence list (Path II) and the WT-dependent gating.
         self._refresh_db_sequences()
         self._update_base_tab_state()
@@ -218,6 +224,26 @@ class InputPage(ScrollableFrame):
         actions_layout.addWidget(self._status_label)
         layout.addWidget(actions)
         layout.addStretch(1)
+
+    def showEvent(self, event: Any) -> None:
+        """
+        Refresh Path II's gating whenever the page is shown.
+
+        If the user went to the full Plasmid page to set the WT insertion point
+        and then returned here, the position is captured from the Plasmid page's
+        map and the "Insert WT" button is enabled automatically.
+
+        :param event: the Qt show event.
+        :return: None.
+        """
+        super().showEvent(event)
+        if self._plasmid is not None and self._insertion_position is None:
+            from primut.gui.pages.plasmid_page import PlasmidPage
+
+            plasmid_page = self._app._page("PlasmidPage")
+            if isinstance(plasmid_page, PlasmidPage):
+                self._insertion_position = plasmid_page._map.insertion_position()
+        self._update_base_tab_state()
 
     # ------------------------------------------------------------------
     # New Project wizard: the three variant-base tabs
@@ -507,6 +533,18 @@ class InputPage(ScrollableFrame):
         if not wt_present:
             self._path2_plasmid_label.setText("Empty plasmid: upload a WT sequence first, then the plasmid.")
 
+    def _set_base_status(self, path: str, text: str) -> None:
+        """
+        Show the variant-base indicator once a base has been set via a path.
+
+        :param path: the path that set the base (``"I"`` or ``"II"``).
+        :param text: the indicator text.
+        :return: None.
+        """
+        self._variant_base_path = path
+        self._base_status_label.setText(f"✓ Variant base set via path {path} — {text}. Add variants below.")
+        self._base_status_label.show()
+
     def _path2_plasmid_loaded(self) -> bool:
         """Return True once Path II's empty plasmid has been parsed."""
         return self._plasmid is not None
@@ -670,7 +708,7 @@ class InputPage(ScrollableFrame):
             wt_io.add_wt_sequence(self._app.engine, wt_name, cds, protein=self._path1_selected_protein or None)
         # Feed the CDS into the WT box so the variant designer works on it.
         self._apply_sequence(cds, source=f"plasmid gene {feature.name}")
-        self._variant_base_path = "I"
+        self._set_base_status("I", f"gene {feature.name!r} ({len(cds)} bp) saved as WT {wt_name!r}")
         self._status_label.setText(
             f"Variant base set: gene {feature.name!r} ({len(cds)} bp) saved as WT {wt_name!r} for project {project!r}."
         )
@@ -782,7 +820,7 @@ class InputPage(ScrollableFrame):
                 description=f"Empty plasmid {plasmid.name} with the WT inserted at position {position + 1}.",
                 plasmid_meta=json.dumps(meta),
             )
-        self._variant_base_path = "II"
+        self._set_base_status("II", f"WT inserted into {plasmid.name!r}; construct {construct_name!r} saved")
         # Show the inserted WT on the Path I full map (visual confirmation).
         self._path1_plasmid_map.set_plasmid(
             plasmid_map.Plasmid(name=plasmid.name, sequence=plasmid.sequence, is_circular=plasmid.is_circular)
@@ -792,10 +830,6 @@ class InputPage(ScrollableFrame):
             f"Inserted WT into {plasmid.name!r} at position {position + 1}. Saved as {construct_name!r}."
         )
         self._app.status(f"WT inserted into plasmid; construct {construct_name!r} saved.")
-
-    def _on_dna_changed_gate(self) -> None:
-        """Re-run the Path II gating whenever the WT box changes (called from the box)."""
-        self._update_base_tab_state()
 
     # ------------------------------------------------------------------
     # Sequence sourcing: upload, fetch (PDB / UniProt), and auto-conversion
