@@ -995,9 +995,13 @@ class InputPage(ScrollableFrame):
             result = export_protocol(protocol, out_dir, html=True, pdf=True, json=True)
             # Persist the primer sets so the Primer page can list them (the CLI
             # does the same; the GUI previously only wrote the protocol files).
+            from primut.io.output_naming import prefixed_filename
+
             out_path = Path(out_dir)
             out_path.mkdir(parents=True, exist_ok=True)
-            primer_io.primer_sets_to_json(primer_sets, out_path / primer_io.PRIMER_JSON_FILENAME)
+            primer_io.primer_sets_to_json(
+                primer_sets, out_path / prefixed_filename(primer_io.PRIMER_JSON_FILENAME, prefix)
+            )
             return {
                 "protocol": protocol,
                 "html": render_html(protocol),
@@ -1062,7 +1066,6 @@ class InputPage(ScrollableFrame):
         :param mode: the protocol mode.
         """
         from primut.io import workflow_io
-        from primut.protocol import HTML_FILENAME
 
         protocol = result["protocol"]
         html = result["html"]
@@ -1109,9 +1112,11 @@ class InputPage(ScrollableFrame):
             primer_page._refresh()
         self._refresh_workflows()
         variant_note = f" {variants_stored} new variant(s) stored in the databank." if variants_stored else ""
+        export = result["export"]
+        html_name = export.html_path.name if export.html_path is not None else "mutagenesis_protocol.html"
         self._status_label.setText(
             f"Workflow complete — saved as {name!r}.{variant_note} "
-            f"Protocol shown below; files in {out_dir} (e.g. {HTML_FILENAME})."
+            f"Protocol shown below; files in {out_dir} (e.g. {html_name})."
         )
 
     def _refresh_workflows(self) -> None:

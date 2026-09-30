@@ -249,8 +249,11 @@ At the start of a new project, PriMut queries the database to identify existing 
 ### 5.2 GUI management
 The **Variant Databank** page is organised around **projects** (the `variant.project` name entered on the User Input page). It **first lists all available projects** with their variant counts; variants with no project are grouped under an *(unassigned)* entry.
 
-- **Selecting a project** opens a high-performance **sequence alignment** of that project's variants: one row per variant, one column per residue, each cell coloured by a configurable scheme (§5A.4). All variants share the same wild-type, so they are aligned column-for-column (each variant's sequence is the WT protein with its mutations applied).
-- **Column selection:** clicking a column (Ctrl/⌘-click to add, Shift-click for a range) de-emphasises the rest of the alignment — the unselected columns keep their letter and shape but lose most of their hue (a semi-transparent neutral wash), so the selection stands out. A **Clear selection** button restores the fully coloured view, and a **← All projects** button returns to the project list.
+- **Selecting a project** opens a high-performance **sequence alignment** of that project's variants: one row per variant (labelled), one column per residue, each cell coloured by a configurable scheme (§5A.4). All variants share the same wild-type, so they are aligned column-for-column (each variant's sequence is the WT sequence with its mutations applied).
+- **Full gene, DNA/Protein toggle.** By default the alignment shows each variant's full **protein** translation. A **DNA/Protein** button (next to *Clear selection*) toggles the alignment to the full **DNA (nucleotide) sequence** of each variant — the WT template with its codons changed — so the entire gene is visible. The toggle is disabled when no DNA is stored for the project.
+- **Mutation frames.** Every column where the variants disagree with the common WT backbone (i.e. a mutation site) is drawn with a **red frame** around each of its cells, so the mutated positions are obvious at a glance and independent of the colour scheme.
+- **Residue tooltip.** Hovering a cell shows the residue, its 1-based position, and — in protein mode — the **DNA codon** that encodes it (e.g. `N  (position 12)  ·  codon AAG`).
+- **Column selection:** clicking a column **adds** it to the selection (the selected column and all previously selected ones stay highlighted, and re-clicking one removes it); Ctrl/⌘-click toggles a single column and Shift-click selects a range. The unselected columns are de-emphasised — they keep their letter and shape but lose most of their hue (a semi-transparent neutral wash), so the selection stands out. A **Clear selection** button restores the fully coloured view, and a **← All projects** button returns to the project list.
 - **Performance:** the coloured grid is rendered once into a Qt `QPixmap` cache; scrolling and redrawing are a single blit, and a selection change only repaints the (cheap) fade/highlight overlay. This keeps large alignments (many variants × long sequences) responsive on Qt 6.
 - Within a project the variants can still be managed: **search** by label or mutation count, **select / deselect**, **delete** (with undo), **add**, and **edit** (SQLModel `session.add()` / `session.delete()` / in-memory undo stack).
 
@@ -381,11 +384,13 @@ PriMut generates several output files, all saved to a **user-defined directory**
 
 All protocol outputs are rendered from a **single serialisable data model** ([`Protocol`] in [`protocol_model.py`]so that HTML, PDF, and JSON are always consistent with each other. The public entry point is [`export_protocol`](src/primut/protocol.py:51), which:
 
-- writes **HTML first** (the primary deliverable) to `mutagenesis_protocol.html`,
-- optionally writes **PDF** to `mutagenesis_protocol.pdf` (via the bundled stdlib PDF writer in [`protocol_pdf.py`](src/primut/protocol_pdf.py:1)),
-- optionally writes **JSON** to `protocol_data.json`,
+- writes **HTML first** (the primary deliverable) to `YYYYMMDD_<prefix>_mutagenesis_protocol.html`,
+- optionally writes **PDF** to `YYYYMMDD_<prefix>_mutagenesis_protocol.pdf` (via the bundled stdlib PDF writer in [`protocol_pdf.py`](src/primut/protocol_pdf.py:1)),
+- optionally writes **JSON** to `YYYYMMDD_<prefix>_protocol_data.json`,
 - creates the output directory if it does not exist,
 - returns an [`ExportResult`](src/primut/protocol.py:37) describing the written file paths.
+
+**Output file names** are prefixed with `YYYYMMDD_<prefix>_` (date in `YYYYMMDD` order, then the label prefix, e.g. the PDB code), so files from different runs and different sequences are distinguishable and sort chronologically. The same convention is applied to the primer export (`YYYYMMDD_<prefix>_primer_sets.json` / `.csv`). The prefix is the user's label prefix (sanitised to a safe file-name fragment); the base name (`mutagenesis_protocol.html`, `primer_sets.json`, …) is a stable suffix, so the GUI locates a run's files by globbing for that suffix and taking the most recent. See [`output_naming`](src/primut/io/output_naming.py:1).
 
 Each format can be independently enabled or disabled (e.g. HTML-only for quick sharing, or PDF+JSON for archiving). When HTML is disabled, the first enabled non-HTML output is reported as the primary path.
 

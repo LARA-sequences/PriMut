@@ -158,28 +158,36 @@ class ProtocolPage(ScrollableFrame):
 
     def _open_html(self) -> None:
         """Open the last exported HTML protocol in the default browser."""
-        html_path = Path(self._app._output_dir() or ".") / "mutagenesis_protocol.html"
-        if html_path.exists():
-            webbrowser.open(f"file://{html_path}")
+        from primut.protocol import HTML_FILENAME
+
+        out_dir = Path(self._app._output_dir() or ".")
+        # HTML is written as ``YYYYMMDD_<prefix>_mutagenesis_protocol.html``; open
+        # the most recent such file (the base name is a stable suffix).
+        candidates = sorted(
+            (p for p in out_dir.glob(f"*{HTML_FILENAME}") if p.is_file()), key=lambda p: p.name, reverse=True
+        )
+        if candidates:
+            webbrowser.open(f"file://{candidates[0]}")
 
     def _export_pdf(self) -> None:
         """
         Export the current protocol to a PDF file in the output directory.
 
         Renders the in-window protocol with the pure-stdlib PDF writer and
-        writes it to ``mutagenesis_protocol.pdf`` in the current output
-        directory, then reports the path in the status bar.
+        writes it to ``YYYYMMDD_<prefix>_mutagenesis_protocol.pdf`` in the current
+        output directory, then reports the path in the status bar.
         """
         if self._protocol is None:
             self._app.status("No protocol to export — run the workflow on the User Input page first.")
             return
+        from primut.io.output_naming import prefixed_filename
         from primut.protocol import PDF_FILENAME
         from primut.protocol_pdf import render_pdf
 
         out_dir = Path(self._app._output_dir() or ".")
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
-            pdf_path = out_dir / PDF_FILENAME
+            pdf_path = out_dir / prefixed_filename(PDF_FILENAME, self._protocol.variant_prefix)
             pdf_path.write_bytes(render_pdf(self._protocol))
         except OSError as exc:
             self._app.status(f"PDF export failed: {exc}")

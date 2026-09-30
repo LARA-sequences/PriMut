@@ -57,16 +57,20 @@ class PrimerPage(ScrollableFrame):
 
     def _refresh(self) -> None:
         """Rebuild the primer list from the last design (or placeholder)."""
-        from primut.io.primer_io import PRIMER_JSON_FILENAME
+        from primut.io.primer_io import PRIMER_JSON_FILENAME, primer_sets_from_json
 
-        out_dir = self._app._output_dir()
-        primer_path = Path(out_dir or ".") / PRIMER_JSON_FILENAME
-        if not primer_path.exists():
+        out_dir = Path(self._app._output_dir() or ".")
+        # Primer sets are written as ``YYYYMMDD_<prefix>_primer_sets.json``; find
+        # the most recent such file (the base name is a stable suffix).
+        candidates = sorted(
+            (p for p in out_dir.glob(f"*{PRIMER_JSON_FILENAME}") if p.is_file()),
+            key=lambda p: p.name,
+            reverse=True,
+        )
+        if not candidates:
             self._list.set_content("No primer sets yet. Run the workflow on the User Input page.")
             return
-        from primut.io.primer_io import primer_sets_from_json
-
-        primer_sets = primer_sets_from_json(primer_path)
+        primer_sets = primer_sets_from_json(candidates[0])
         lines = [
             f"{'Set':20} {'Fwd Tm':>7} {'Rev Tm':>7} {'ΔTm':>6}  Fwd GC  Rev GC",
             "-" * 70,

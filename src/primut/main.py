@@ -22,7 +22,7 @@ from primut.io import primer_io
 from primut.io.databank_io import load_databank
 from primut.io.db import get_engine
 from primut.io.fasta import read_fasta_first
-from primut.protocol import HTML_FILENAME, JSON_FILENAME, PDF_FILENAME, export_protocol
+from primut.protocol import export_protocol
 from primut.protocol_model import Protocol, from_dict
 
 
@@ -105,10 +105,13 @@ def _cmd_primer(args: argparse.Namespace) -> int:
     generator = PrimerGenerator(flank_size_bases=args.flank_size)
     primer_sets = generator.generate_primers(dna, mutations)
 
+    from primut.io.output_naming import prefixed_filename
+
+    prefix = getattr(args, "prefix", "")
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    primer_io.primer_sets_to_json(primer_sets, out_dir / primer_io.PRIMER_JSON_FILENAME)
-    primer_io.primer_sets_to_csv(primer_sets, out_dir / primer_io.PRIMER_CSV_FILENAME)
+    primer_io.primer_sets_to_json(primer_sets, out_dir / prefixed_filename(primer_io.PRIMER_JSON_FILENAME, prefix))
+    primer_io.primer_sets_to_csv(primer_sets, out_dir / prefixed_filename(primer_io.PRIMER_CSV_FILENAME, prefix))
 
     print(f"Designed {len(primer_sets)} primer set(s) → {out_dir}")
     for ps in primer_sets:
@@ -180,17 +183,18 @@ def _cmd_export(args: argparse.Namespace) -> int:
         "pdf": fmt in ("pdf", "all"),
         "json": fmt in ("json", "all"),
     }
-    export_protocol(protocol, out_dir, html=wanted["html"], pdf=wanted["pdf"], json=wanted["json"])
+    result = export_protocol(protocol, out_dir, html=wanted["html"], pdf=wanted["pdf"], json=wanted["json"])
     print(f"Exported protocol → {out_dir}")
     # ``ExportResult.html_path`` holds the *primary* path (which may be the PDF
     # or JSON file when HTML is disabled), so report each format by its own
-    # dedicated path rather than the primary one.
-    if wanted["html"] and (out_dir / HTML_FILENAME).exists():
-        print(f"  HTML: {out_dir / HTML_FILENAME}")
-    if wanted["pdf"] and (out_dir / PDF_FILENAME).exists():
-        print(f"  PDF:  {out_dir / PDF_FILENAME}")
-    if wanted["json"] and (out_dir / JSON_FILENAME).exists():
-        print(f"  JSON: {out_dir / JSON_FILENAME}")
+    # dedicated path rather than the primary one. Files are named
+    # ``YYYYMMDD_<prefix>_<base>``; report the actual written paths.
+    if wanted["html"] and result.html_path.exists():
+        print(f"  HTML: {result.html_path}")
+    if wanted["pdf"] and result.pdf_path is not None and result.pdf_path.exists():
+        print(f"  PDF:  {result.pdf_path}")
+    if wanted["json"] and result.json_path is not None and result.json_path.exists():
+        print(f"  JSON: {result.json_path}")
     return 0
 
 
@@ -217,6 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_primer.add_argument("--template", required=True, help="WT DNA sequence or FASTA file")
     p_primer.add_argument("--mutations", required=True, help="Mutation list (e.g. 'N123G,P18A')")
     p_primer.add_argument("--output-dir", default=".", help="Output directory")
+    p_primer.add_argument("--prefix", default="", help="Label prefix for output file names (e.g. a PDB code)")
     p_primer.add_argument("--flank-size", type=int, default=30, help="Flank size in bp")
     p_primer.set_defaults(func=_cmd_primer)
 

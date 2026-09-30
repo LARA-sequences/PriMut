@@ -866,18 +866,27 @@ def test_workflow_run_saves_and_shows_html(app_instance, qapp, template_dna, tmp
     if protocol_page._html_view.backend == "textbrowser":
         assert "3FCR-01" in protocol_page._html_view.to_text()
 
-    # The export location was recorded, and the protocol + primer files exist there.
+    # The export location was recorded, and the protocol + primer files exist
+    # there, each named ``YYYYMMDD_<prefix>_<base>``.
     from pathlib import Path
 
+    from primut.io.output_naming import sanitize_prefix
     from primut.io.primer_io import PRIMER_JSON_FILENAME
     from primut.protocol import HTML_FILENAME, JSON_FILENAME
 
     assert app_instance.output_dir == str(tmp_path / "out")
     out_dir = Path(app_instance.output_dir)
-    assert (out_dir / HTML_FILENAME).exists()
-    assert (out_dir / JSON_FILENAME).exists()
-    assert (out_dir / PRIMER_JSON_FILENAME).exists()
-    # The Primer page now lists this run's primer sets.
+    prefix = sanitize_prefix("3FCR-")  # the variant prefix used by the run
+    assert any(
+        p.name.startswith("20") and p.name.endswith(HTML_FILENAME) and f"_{prefix}_" in p.name
+        for p in out_dir.iterdir()
+        if p.is_file()
+    )
+    assert any(p.name.endswith(JSON_FILENAME) and f"_{prefix}_" in p.name for p in out_dir.iterdir() if p.is_file())
+    assert any(
+        p.name.endswith(PRIMER_JSON_FILENAME) and f"_{prefix}_" in p.name for p in out_dir.iterdir() if p.is_file()
+    )
+    # The Primer page now lists this run's primer sets (found by the suffix glob).
     primer_page = app_instance._page("PrimerPage")
     assert "No primer sets yet" not in primer_page._list.get_content()
     assert "Fwd" in primer_page._list.get_content()
@@ -894,7 +903,9 @@ def test_protocol_page_open_html_uses_output_dir(app_instance, qapp, tmp_path, m
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
     out_dir = tmp_path / "out"
     out_dir.mkdir()
-    (out_dir / HTML_FILENAME).write_text("<html>doc</html>", encoding="utf-8")
+    # A date+prefixed HTML file, as the workflow writes.
+    prefixed = f"20250101_3FCR_{HTML_FILENAME}"
+    (out_dir / prefixed).write_text("<html>doc</html>", encoding="utf-8")
     app_instance.output_dir = str(out_dir)
     page = app_instance._page("ProtocolPage")
     assert isinstance(page, ProtocolPage)
@@ -902,6 +913,7 @@ def test_protocol_page_open_html_uses_output_dir(app_instance, qapp, tmp_path, m
     qapp.processEvents()
     assert len(opened) == 1
     assert HTML_FILENAME in opened[0]
+    assert prefixed in opened[0]
 
 
 def test_workflow_recall_restores_inputs(app_instance, qapp) -> None:
@@ -1489,8 +1501,9 @@ def test_protocol_page_export_pdf_without_protocol(app_instance, qapp, tmp_path)
 
 
 def test_protocol_page_export_pdf_writes_file(app_instance, qapp, tmp_path) -> None:
-    """Exporting a protocol writes a non-empty PDF to the output directory."""
+    """Exporting a protocol writes a non-empty, date+prefix-named PDF."""
     from primut.gui.pages.protocol_page import ProtocolPage
+    from primut.io.output_naming import sanitize_prefix
     from primut.protocol import PDF_FILENAME
 
     out_dir = tmp_path / "out"
@@ -1501,8 +1514,14 @@ def test_protocol_page_export_pdf_writes_file(app_instance, qapp, tmp_path) -> N
     page._protocol = _sample_protocol()
     page._export_pdf()
     qapp.processEvents()
-    pdf_path = out_dir / PDF_FILENAME
-    assert pdf_path.exists()
+    prefix = sanitize_prefix(page._protocol.variant_prefix)
+    matches = [p for p in out_dir.glob(f"*{PDF_FILENAME}") if p.is_file()]
+    assert matches, "no PDF file was written"
+    pdf_path = max(matches, key=lambda p: p.name)
+    # The PDF carries the YYYYMMDD_<prefix>_ date+prefix.
+    assert pdf_path.name[:8].isdigit()
+    if prefix:
+        assert f"_{prefix}_" in pdf_path.name
     data = pdf_path.read_bytes()
     assert len(data) > 0
     assert data.startswith(b"%PDF")
@@ -1613,3 +1632,121 @@ def test_alignment_cells_not_double_scaled_on_hidpi(app_instance, qapp, monkeypa
     assert abs(px.red() - expected.red()) < 40 and abs(px.blue() - expected.blue()) < 40, (
         f"M cell not at logical×dpr; got ({px.red()},{px.green()},{px.blue()}) expected ~{expected.name()}"
     )
+
+
+def test_alignment_default_is_protein_and_toggles_to_dna(app_instance, qapp) -> None:
+    """The alignment defaults to protein and the DNA/Protein toggle switches rows."""
+    from primut.gui.alignment_colors import AlignmentColorScheme
+    from primut.gui.alignment_view import AlignmentView
+
+    view = AlignmentView()
+    protein = [("V-01", "MK"), ("V-02", "MN")]
+    dna = [("V-01", "ATGAAG"), ("V-02", "ATGATG")]
+    view.set_alignment(protein, AlignmentColorScheme.RESIDUE, app_instance.active_palette, dna_rows=dna)
+    assert view.mode() == "protein"
+    assert view.dna_available()
+    # Default rows are the protein.
+    assert [seq for _label, seq in view._rows] == ["MK", "MN"]
+    # Toggling to DNA shows the nucleotide rows.
+    assert view.toggle_mode() == "dna"
+    assert [seq for _label, seq in view._rows] == ["ATGAAG", "ATGATG"]
+    assert view.toggle_mode() == "protein"
+    assert [seq for _label, seq in view._rows] == ["MK", "MN"]
+
+
+def test_alignment_dna_toggle_disabled_without_dna(app_instance, qapp) -> None:
+    """With no DNA rows the DNA mode is unavailable (toggle is a no-op)."""
+    from primut.gui.alignment_colors import AlignmentColorScheme
+    from primut.gui.alignment_view import AlignmentView
+
+    view = AlignmentView()
+    view.set_alignment([("V-01", "MK")], AlignmentColorScheme.RESIDUE, app_instance.active_palette)
+    assert not view.dna_available()
+    assert view.set_mode("dna") == "protein"  # stays protein
+    assert view.mode() == "protein"
+
+
+def test_alignment_mutation_columns_get_red_frames(app_instance, qapp) -> None:
+    """A column where the variants disagree is framed in red."""
+    from PySide6.QtGui import QColor
+
+    # Column 1 differs between the two rows (K vs N) -> a mutation column.
+    view = _alignment_view(app_instance, [("V-01", "MK"), ("V-02", "MN")])
+    view.resize(view.sizeHint())
+    qapp.processEvents()
+    view._render_grid()
+    pm = view._grid_pixmap
+    assert pm is not None
+    img = pm.toImage()
+    dpr = pm.devicePixelRatio()
+    lw, cw, hh = view._label_width, view._col_width, view._header_height
+    # Sample just inside the top edge of a mutation-column cell (the red frame).
+    col = 1
+    x = int((lw + col * cw + 1) * dpr)
+    y = int((hh + 1) * dpr)
+    px = img.pixelColor(x, y)
+    # The red frame colour is #ef4444.
+    assert abs(px.red() - 0xEF) < 30 and px.red() > 180, f"mutation column not framed red: {px.name()}"
+    _ = QColor
+
+
+def test_alignment_tooltip_shows_aa_position_and_codon(app_instance, qapp) -> None:
+    """Hovering a residue shows the aa, its position, and the DNA codon."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    from primut.gui.alignment_colors import AlignmentColorScheme
+    from primut.gui.alignment_view import AlignmentView
+
+    view = AlignmentView()
+    protein = [("V-01", "MK")]
+    dna = [("V-01", "ATGAAG")]
+    view.set_alignment(protein, AlignmentColorScheme.RESIDUE, app_instance.active_palette, dna_rows=dna)
+    view.resize(view.sizeHint())
+    qapp.processEvents()
+    lw, cw, hh, rh = view._label_width, view._col_width, view._header_height, view._row_height
+    # Hover over the first residue (M, position 1, codon ATG).
+    x = lw + cw // 2
+    y = hh + rh // 2
+    ev = QMouseEvent(
+        QMouseEvent.Type.MouseMove,
+        QPoint(x, y),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.mouseMoveEvent(ev)
+    qapp.processEvents()
+    tip = view.toolTip()
+    assert "M" in tip and "position 1" in tip and "ATG" in tip, f"unexpected tooltip: {tip!r}"
+
+
+def test_alignment_click_accumulates_selection(app_instance, qapp) -> None:
+    """A plain click adds the column; previously selected columns stay highlighted."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    view = _alignment_view(app_instance, [("V-01", "MKKK"), ("V-02", "MKKK")])
+    view.resize(view.sizeHint())
+    qapp.processEvents()
+    lw, cw, hh, rh = view._label_width, view._col_width, view._header_height, view._row_height
+
+    def click(col: int) -> None:
+        ev = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            QPoint(lw + col * cw + cw // 2, hh + rh // 2),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        view.mousePressEvent(ev)
+        qapp.processEvents()
+
+    click(1)
+    assert view.selected_positions() == {1}
+    # A second plain click adds column 2; column 1 stays selected.
+    click(2)
+    assert view.selected_positions() == {1, 2}
+    # Clicking a selected column again deselects it (toggle).
+    click(1)
+    assert view.selected_positions() == {2}

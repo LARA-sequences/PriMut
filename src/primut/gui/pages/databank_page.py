@@ -81,8 +81,14 @@ class DatabankPage(ScrollableFrame):
         self._clear_button = QPushButton("Clear selection")
         self._clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._clear_button.clicked.connect(self._clear_selection)
+        self._dna_toggle = QPushButton("DNA")
+        self._dna_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._dna_toggle.setCheckable(True)
+        self._dna_toggle.setChecked(False)  # default: protein sequence
+        self._dna_toggle.toggled.connect(self._on_dna_toggled)
         nav_layout.addWidget(self._back_button)
         nav_layout.addWidget(self._project_title, 1)
+        nav_layout.addWidget(self._dna_toggle)
         nav_layout.addWidget(self._clear_button)
         layout.addWidget(nav)
 
@@ -179,12 +185,31 @@ class DatabankPage(ScrollableFrame):
         count = len(databank_io.variants_for_project(self._app.engine, project))
         display = project if project else "(unassigned)"
         self._project_title.setText(f"{display}  ·  {count} variant(s)")
+        protein_rows, dna_rows = self._build_alignment(project)
         self._alignment.set_alignment(
-            self._build_alignment_rows(project),
+            protein_rows,
             self._current_alignment_scheme(),
             self._app.active_palette,
+            dna_rows=dna_rows,
         )
+        # Reset the toggle to the default (protein) and reflect DNA availability.
+        self._dna_toggle.setChecked(False)
+        self._dna_toggle.setEnabled(self._alignment.dna_available())
+        self._dna_toggle.setText("DNA")
         self._refresh_variants()
+
+    def _on_dna_toggled(self, checked: bool) -> None:
+        """
+        Switch the alignment between the protein and DNA sequence.
+
+        :param checked: ``True`` for DNA, ``False`` for protein.
+        """
+        if checked:
+            self._alignment.set_mode("dna")
+            self._dna_toggle.setText("Protein")
+        else:
+            self._alignment.set_mode("protein")
+            self._dna_toggle.setText("DNA")
 
     def _current_alignment_scheme(self) -> AlignmentColorScheme:
         """Return the configured alignment colour scheme."""
@@ -206,20 +231,45 @@ class DatabankPage(ScrollableFrame):
         Build the aligned ``(label, protein)`` rows for a project's variants.
 
         :param project: the project name (empty string for unassigned variants).
-        :return: the rows for the alignment view.
+        :return: the protein rows for the alignment view.
         """
+        protein_rows, _dna_rows = self._build_alignment(project)
+        return protein_rows
+
+    def _build_alignment(self, project: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """
+        Build the aligned protein **and** DNA rows for a project's variants.
+
+        The DNA rows carry each variant's full gene (the WT template with its
+        mutations applied), so the alignment can toggle between the protein
+        translation and the nucleotide sequence.
+
+        :param project: the project name (empty string for unassigned variants).
+        :return: ``(protein_rows, dna_rows)``, each a list of ``(label, sequence)``.
+        """
+        from primut.core.mutation import apply_mutations, parse_mutation
         from primut.core.variant_sequence import apply_mutations_to_protein, wt_protein
         from primut.io import databank_io
 
         variants = databank_io.variants_for_project(self._app.engine, project)
         if not variants:
-            return []
+            return [], []
         wt_dna = next((v.dna for v in variants if v.dna), "")
         if not wt_dna:
-            return [(v.label, "") for v in variants]
+            return [(v.label, "") for v in variants], [(v.label, "") for v in variants]
         table = int(self._app.config_manager.get_config().translation_table)
         wt = wt_protein(wt_dna, table=table)
-        return [(v.label, apply_mutations_to_protein(wt, v.mutations or "")) for v in variants]
+        protein_rows = [(v.label, apply_mutations_to_protein(wt, v.mutations or "")) for v in variants]
+        # Each variant's full gene: the WT template with its codons changed.
+        dna_rows: list[tuple[str, str]] = []
+        for v in variants:
+            try:
+                parsed = [parse_mutation(m) for m in (v.mutations or "").split(",") if m.strip()]
+                dna = apply_mutations(wt_dna, parsed)
+            except ValueError:
+                dna = wt_dna
+            dna_rows.append((v.label, dna))
+        return protein_rows, dna_rows
 
     # ------------------------------------------------------------------
     # Project list

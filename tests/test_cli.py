@@ -9,6 +9,12 @@ import pytest
 from primut.main import build_parser, main
 
 
+def _find(out: Path, suffix: str) -> Path | None:
+    """Find the most recent file in ``out`` whose name ends with ``suffix``."""
+    matches = [p for p in out.glob(f"*{suffix}") if p.is_file()]
+    return max(matches, key=lambda p: p.name) if matches else None
+
+
 @pytest.fixture
 def template(tmp_path: Path) -> str:
     """A valid template written to a FASTA file."""
@@ -33,10 +39,50 @@ class TestParser:
 class TestPrimerCommand:
     def test_primer(self, template: str, tmp_path: Path, capsys: object) -> None:
         out = tmp_path / "out"
-        code = main(["--cli", "primer", "--template", template, "--mutations", "K2N", "--output-dir", str(out)])
+        code = main(
+            [
+                "--cli",
+                "primer",
+                "--template",
+                template,
+                "--mutations",
+                "K2N",
+                "--prefix",
+                "4HHB",
+                "--output-dir",
+                str(out),
+            ]
+        )
         assert code == 0
-        assert (out / "primer_sets.json").exists()
-        assert (out / "primer_sets.csv").exists()
+        assert _find(out, "primer_sets.json") is not None
+        assert _find(out, "primer_sets.csv") is not None
+
+    def test_primer_filename_has_date_prefix(self, template: str, tmp_path: Path) -> None:
+        """Primer output files are named ``YYYYMMDD_<prefix>_<base>``."""
+        from primut.io.output_naming import sanitize_prefix
+
+        out = tmp_path / "out"
+        code = main(
+            [
+                "--cli",
+                "primer",
+                "--template",
+                template,
+                "--mutations",
+                "K2N",
+                "--prefix",
+                "4HHB",
+                "--output-dir",
+                str(out),
+            ]
+        )
+        assert code == 0
+        path = _find(out, "primer_sets.json")
+        assert path is not None
+        # The name starts with a YYYYMMDD date, then the sanitised prefix.
+        assert len(path.name) >= 8 and path.name[:8].isdigit()
+        assert f"_{sanitize_prefix('4HHB')}_" in path.name
+        assert path.name.endswith("primer_sets.json")
 
     def test_primer_with_string_template(self, tmp_path: Path) -> None:
         flank = "AGCTAGCTAGCTAGCTAGCTAGCTAGCTAG"
@@ -68,9 +114,9 @@ class TestProtocolCommand:
             ]
         )
         assert code == 0
-        assert (out / "mutagenesis_protocol.html").exists()
-        assert (out / "mutagenesis_protocol.pdf").exists()
-        assert (out / "protocol_data.json").exists()
+        assert _find(out, "mutagenesis_protocol.html") is not None
+        assert _find(out, "mutagenesis_protocol.pdf") is not None
+        assert _find(out, "protocol_data.json") is not None
 
     def test_protocol_empty_variants(self, template: str, tmp_path: Path) -> None:
         variants = tmp_path / "empty.txt"
@@ -114,7 +160,9 @@ class TestProtocolCommand:
         assert code == 0
         import json
 
-        data = json.loads((out / "protocol_data.json").read_text(encoding="utf-8"))
+        json_path = _find(out, "protocol_data.json")
+        assert json_path is not None
+        data = json.loads(json_path.read_text(encoding="utf-8"))
         assert data["mode"] == "colony_based"
 
 
@@ -128,7 +176,7 @@ class TestExportCommand:
         out = tmp_path / "exported"
         code = main(["--cli", "export", "--input", str(protocol_path), "--output-dir", str(out)])
         assert code == 0
-        assert (out / "mutagenesis_protocol.html").exists()
+        assert _find(out, "mutagenesis_protocol.html") is not None
 
     def test_export_json_only_writes_and_reports_json(self, tmp_path: Path, capsys: object) -> None:
         # ``--format json`` must write only the JSON file and report it as JSON,
@@ -142,8 +190,8 @@ class TestExportCommand:
         out = tmp_path / "ej"
         code = main(["--cli", "export", "--input", str(protocol_path), "--output-dir", str(out), "--format", "json"])
         assert code == 0
-        assert (out / "protocol_data.json").exists()
-        assert not (out / "mutagenesis_protocol.html").exists()
+        assert _find(out, "protocol_data.json") is not None
+        assert _find(out, "mutagenesis_protocol.html") is None
         captured = capsys.readouterr()
         assert "JSON:" in captured.out
         assert "HTML:" not in captured.out

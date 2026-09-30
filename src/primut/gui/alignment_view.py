@@ -47,6 +47,10 @@ class AlignmentView(QWidget):
     # Above this many cells, drop the (nicer) rounded corners for speed.
     _ROUNDED_CELL_LIMIT = 200_000
 
+    # Red frame drawn around a mutation column (a position where the variants
+    # differ from the common WT backbone). Distinct from the blue selection ring.
+    _MUTATION_FRAME = "#ef4444"
+
     def __init__(self, parent: QWidget | None = None) -> None:
         """
         Create an empty alignment view.
@@ -54,7 +58,9 @@ class AlignmentView(QWidget):
         :param parent: the parent widget.
         """
         super().__init__(parent)
-        self._rows: list[tuple[str, str]] = []  # (label, sequence)
+        self._protein_rows: list[tuple[str, str]] = []  # (label, protein sequence)
+        self._dna_rows: list[tuple[str, str]] = []  # (label, DNA sequence)
+        self._mode: str = "protein"  # "protein" or "dna" (default protein)
         self._scheme: AlignmentColorScheme | None = None
         self._palette: ColorPalette | None = None
         self._selected: set[int] = set()  # selected column indices (0-based)
@@ -73,15 +79,28 @@ class AlignmentView(QWidget):
     # Configuration
     # ------------------------------------------------------------------
 
-    def set_alignment(self, rows: list[tuple[str, str]], scheme: AlignmentColorScheme, palette: ColorPalette) -> None:
+    def set_alignment(
+        self,
+        rows: list[tuple[str, str]],
+        scheme: AlignmentColorScheme,
+        palette: ColorPalette,
+        *,
+        dna_rows: list[tuple[str, str]] | None = None,
+    ) -> None:
         """
         Load the aligned rows and invalidate the grid cache.
 
-        :param rows: ``(label, sequence)`` pairs, one per aligned variant.
+        :param rows: ``(label, sequence)`` pairs, one per aligned variant. These are
+            the sequences shown in the **default (protein)** mode.
         :param scheme: the alignment colour scheme.
         :param palette: the active colour palette (background, foreground, …).
+        :param dna_rows: optional parallel ``(label, DNA sequence)`` pairs for the
+            DNA mode (same length/labels as ``rows``). If ``None``, the DNA toggle
+            is disabled and the tooltip omits the codon.
         """
-        self._rows = list(rows)
+        self._protein_rows = list(rows)
+        self._dna_rows = list(dna_rows) if dna_rows is not None else []
+        self._mode = "protein"
         self._scheme = scheme
         self._palette = palette
         self._selected.clear()
@@ -89,6 +108,46 @@ class AlignmentView(QWidget):
         self._grid_pixmap = None
         self.updateGeometry()
         self.update()
+
+    # ------------------------------------------------------------------
+    # Protein / DNA mode
+    # ------------------------------------------------------------------
+
+    def mode(self) -> str:
+        """Return the current display mode (``"protein"`` or ``"dna"``)."""
+        return self._mode
+
+    def dna_available(self) -> bool:
+        """Return ``True`` if a DNA sequence set is available for the toggle."""
+        return len(self._dna_rows) == len(self._protein_rows) and bool(self._protein_rows)
+
+    def set_mode(self, mode: str) -> str:
+        """
+        Switch between the protein and DNA display and re-render.
+
+        :param mode: ``"protein"`` or ``"dna"``.
+        :return: the mode actually switched to (``"protein"`` if DNA is unavailable).
+        """
+        if mode == "dna" and not self.dna_available():
+            return self._mode
+        if mode == self._mode:
+            return self._mode
+        self._mode = mode
+        self._selected.clear()
+        self._distinct = self._compute_distinct()
+        self._grid_pixmap = None
+        self.updateGeometry()
+        self.update()
+        return self._mode
+
+    def toggle_mode(self) -> str:
+        """Flip between protein and DNA mode; return the new mode."""
+        return self.set_mode("dna" if self._mode == "protein" else "protein")
+
+    @property
+    def _rows(self) -> list[tuple[str, str]]:
+        """The sequences currently displayed (protein or DNA, per :attr:`_mode`)."""
+        return self._dna_rows if self._mode == "dna" else self._protein_rows
 
     def set_scheme(self, scheme: AlignmentColorScheme) -> None:
         """
@@ -199,6 +258,18 @@ class AlignmentView(QWidget):
         col = (x - self._label_width) // self._col_width
         return col if 0 <= col < self.num_columns() else -1
 
+    def _row_at(self, pos_y: float) -> int:
+        """
+        Return the 0-based row index under a y coordinate, or ``-1``.
+
+        :param pos_y: the y coordinate in widget-local pixels.
+        """
+        y = int(pos_y)
+        if y < self._header_height:
+            return -1
+        row = (y - self._header_height) // self._row_height
+        return row if 0 <= row < len(self._rows) else -1
+
     # ------------------------------------------------------------------
     # Grid rendering (cached, device-pixel-aware)
     # ------------------------------------------------------------------
@@ -293,6 +364,7 @@ class AlignmentView(QWidget):
         use_rounded = (total_rows * total_cols) <= self._ROUNDED_CELL_LIMIT
         radius = max(2.0, 3.5 * s)
         border_pen_width = max(1.0, 1.0 * s)
+        mutation_pen = QPen(QColor(self._MUTATION_FRAME), max(1.5, 1.5 * s))
         painter.setFont(cell_font)
         total = total_rows
         for row in range(total_rows):
@@ -309,7 +381,14 @@ class AlignmentView(QWidget):
                     text = alignment_text_color(residue, scheme, distinct=distinct, total=total)
                 rect = self._cell_rect(row, col)
                 fill = QColor(color)
-                border = QPen(fill.darker(130), border_pen_width)
+                # A mutation column (variants disagree with the WT backbone) is
+                # framed in red so the mutated positions are obvious at a glance.
+                is_mutation = distinct > 1
+                border = (
+                    QPen(QColor(self._MUTATION_FRAME), border_pen_width)
+                    if is_mutation
+                    else QPen(fill.darker(130), border_pen_width)
+                )
                 if use_rounded:
                     painter.setPen(border)
                     painter.setBrush(fill)
@@ -318,6 +397,12 @@ class AlignmentView(QWidget):
                     painter.setPen(border)
                     painter.setBrush(fill)
                     painter.drawRect(rect)
+                # A bolder red frame around every cell of a mutation column.
+                if is_mutation:
+                    painter.setPen(mutation_pen)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    frame = rect.adjusted(-1, -1, 1, 1)
+                    painter.drawRect(frame)
                 painter.setPen(QColor(text))
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, residue)
 
@@ -414,7 +499,13 @@ class AlignmentView(QWidget):
     # ------------------------------------------------------------------
 
     def mousePressEvent(self, event: Any) -> None:
-        """Toggle column selection on click (Shift for a range, Ctrl to add)."""
+        """
+        Toggle column selection on click.
+
+        A plain click adds the clicked column to the selection (all previously
+        selected columns stay highlighted) and removes it if it was already
+        selected. Shift selects a range; Ctrl/⌘ toggles a single column.
+        """
         if event.button() != Qt.MouseButton.LeftButton or not self._rows:
             return super().mousePressEvent(event)
         col = self._column_at(event.position().x())
@@ -426,26 +517,45 @@ class AlignmentView(QWidget):
             lo, hi = sorted((anchor, col))
             for c in range(lo, hi + 1):
                 self._selected.add(c)
-        elif modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
-            if col in self._selected:
-                self._selected.discard(col)
-            else:
-                self._selected.add(col)
+        elif col in self._selected:
+            # Plain or Ctrl/⌘ click on an already-selected column deselects it.
+            self._selected.discard(col)
         else:
-            if self._selected == {col}:
-                self._selected.clear()
-            else:
-                self._selected = {col}
+            # Plain or Ctrl/⌘ click adds the column; previously selected columns
+            # remain highlighted.
+            self._selected.add(col)
         self.update()
         event.accept()
 
     def mouseMoveEvent(self, event: Any) -> None:
-        """Show a tooltip with the position under the cursor."""
+        """
+        Show a tooltip for the residue under the cursor.
+
+        In protein mode the tooltip shows the amino acid, its 1-based position, and
+        the DNA codon that encodes it. In DNA mode it shows the nucleotide and its
+        position.
+        """
         col = self._column_at(event.position().x())
-        if col >= 0:
-            self.setToolTip(f"Position {col + 1}")
-        else:
+        row = self._row_at(event.position().y())
+        if col < 0 or row < 0 or row >= len(self._rows):
             self.setToolTip("")
+            return
+        _label, seq = self._rows[row]
+        if col >= len(seq):
+            self.setToolTip("")
+            return
+        residue = seq[col]
+        position = col + 1
+        if self._mode == "protein" and row < len(self._dna_rows):
+            dna = self._dna_rows[row][1]
+            start = 3 * col
+            codon = dna[start : start + 3] if start + 3 <= len(dna) else ""
+            if codon:
+                self.setToolTip(f"{residue}  (position {position})  ·  codon {codon}")
+            else:
+                self.setToolTip(f"{residue}  (position {position})")
+        else:
+            self.setToolTip(f"{residue}  (position {position})")
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event: Any) -> None:

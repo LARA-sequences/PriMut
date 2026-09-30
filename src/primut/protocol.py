@@ -40,45 +40,55 @@ def export_protocol(
     html: bool = True,
     pdf: bool = True,
     json: bool = True,
+    filename_prefix: str | None = None,
 ) -> ExportResult:
     """
     Render a protocol to one or more output files in ``output_dir``.
+
+    Every output file is named ``YYYYMMDD_<prefix>_<base>`` (date in
+    ``YYYYMMDD`` order, then the label prefix, then the base name). The prefix
+    defaults to the protocol's ``variant_prefix``.
 
     :param protocol: the protocol to export.
     :param output_dir: the directory to write the files into (created if missing).
     :param html: whether to write the primary HTML file (default ``True``).
     :param pdf: whether to write the PDF export (default ``True``).
     :param json: whether to write the machine-readable JSON (default ``True``).
+    :param filename_prefix: the label prefix for the file names; defaults to
+        ``protocol.variant_prefix`` (pass ``""`` to omit the prefix).
     :return: an :class:`ExportResult` describing the written files.
     :raises ValueError: if none of the requested formats are enabled.
     """
+    from primut.io.output_naming import prefixed_filename
+
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if not (html or pdf or json):
         raise ValueError("At least one output format must be enabled")
 
+    prefix = protocol.variant_prefix if filename_prefix is None else filename_prefix
     pdf_path: Path | None = None
     json_path: Path | None = None
     primary_path: Path | None = None
 
     if html:
-        html_path = out_dir / HTML_FILENAME
+        html_path = out_dir / prefixed_filename(HTML_FILENAME, prefix)
         html_path.write_text(render_html(protocol), encoding="utf-8")
         primary_path = html_path
     elif pdf or json:
-        primary_path = out_dir / (PDF_FILENAME if pdf else JSON_FILENAME)
+        primary_path = out_dir / prefixed_filename(PDF_FILENAME if pdf else JSON_FILENAME, prefix)
 
     if pdf:
-        pdf_path = out_dir / PDF_FILENAME
+        pdf_path = out_dir / prefixed_filename(PDF_FILENAME, prefix)
         pdf_path.write_bytes(render_pdf(protocol))
 
     if json:
-        json_path = out_dir / JSON_FILENAME
+        json_path = out_dir / prefixed_filename(JSON_FILENAME, prefix)
         json_path.write_text(protocol.to_json(), encoding="utf-8")
 
     return ExportResult(
-        html_path=primary_path if primary_path is not None else out_dir / HTML_FILENAME,
+        html_path=primary_path if primary_path is not None else out_dir / prefixed_filename(HTML_FILENAME, prefix),
         pdf_path=pdf_path,
         json_path=json_path,
     )
