@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QLabel,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -185,6 +186,25 @@ class SettingsPage(ScrollableFrame):
         self._table_combo.setCurrentIndex(table_index if table_index >= 0 else 0)
         self._table_combo.currentIndexChanged.connect(self._on_table_changed)
         tab_layout.addWidget(self._table_combo)
+
+        flank_title = QLabel("Vector flank for gene insertion (bp)")
+        flank_title.setStyleSheet(f"color: {palette.fg};")
+        tab_layout.addWidget(flank_title)
+        flank_hint = QLabel(
+            "Length of the vector (plasmid) DNA used as the 5′ tail of the first and last "
+            "primers when a target gene is inserted into a vector. 30 bp matches the default "
+            "CDS flank; increase it for stronger junction anchoring."
+        )
+        flank_hint.setWordWrap(True)
+        flank_hint.setStyleSheet(f"color: {palette.fg_secondary};")
+        tab_layout.addWidget(flank_hint)
+        self._flank_spin = QSpinBox()
+        self._flank_spin.setRange(15, 100)
+        self._flank_spin.setSingleStep(5)
+        config = self._app.config_manager.get_config()
+        self._flank_spin.setValue(int(config.vector_flank_bases))
+        self._flank_spin.valueChanged.connect(self._on_flank_changed)
+        tab_layout.addWidget(self._flank_spin)
         tab_layout.addStretch(1)
         return tab
 
@@ -258,6 +278,16 @@ class SettingsPage(ScrollableFrame):
         table_no = int(self._table_combo.itemData(index))
         config = self._app.config_manager.get_config()
         config.translation_table = table_no
+        self._app.config_manager.save_config(config)
+
+    def _on_flank_changed(self, value: int) -> None:
+        """
+        Persist the vector-flank length for gene-insertion primer design.
+
+        :param value: the new flank length in bp.
+        """
+        config = self._app.config_manager.get_config()
+        config.vector_flank_bases = int(value)
         self._app.config_manager.save_config(config)
 
     def _on_residue_scheme_changed(self, index: int) -> None:

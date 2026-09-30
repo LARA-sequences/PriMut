@@ -34,6 +34,10 @@ class Config:
     residue_color_scheme: str = "classic"
     # Colour scheme for the variant alignment view (see alignment_colors.py).
     alignment_color_scheme: str = "residue"
+    # Length (bp) of the vector flank used for the first/last primers when a
+    # gene is inserted into a plasmid/vector (see vector_map.py). 30 bp matches
+    # the default CDS flank convention.
+    vector_flank_bases: int = 30
 
 
 def _default_config_dir() -> Path:

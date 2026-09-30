@@ -416,6 +416,87 @@ class PrimerGenerator:
 
         return primer_sets
 
+    def generate_insertion_primers(
+        self,
+        gene_cds: str,
+        upstream_flank: str,
+        downstream_flank: str,
+        mutations: list[Mutation] | list[str] | list[list[Mutation]] | None = None,
+    ) -> list[PrimerSet]:
+        """
+        Design primers for inserting ``gene_cds`` into a vector at a junction.
+
+        The gene CDS is flanked by the real vector DNA (the sequence immediately
+        upstream and downstream of the insertion site), and the FIRST and LAST
+        primers span the gene↔vector junctions: the forward primer carries the
+        upstream vector tail and the reverse primer carries the downstream vector
+        tail. The **DNA sequence is the single source of truth** — the gene and
+        the flanks are nucleotide strings and no amino-acid sequence is used.
+
+        With mutations, the standard mutation-primer design is run on the
+        combined ``upstream + gene + downstream`` template, so the upstream-most
+        (first) and downstream-most (last) primer sets extend into the vector
+        flanks. Without mutations, a single junction primer pair is returned
+        (the classic cloning forward/reverse primers).
+
+        :param gene_cds: the target gene CDS (DNA, including start and stop).
+        :param upstream_flank: vector DNA immediately upstream of the insertion site.
+        :param downstream_flank: vector DNA immediately downstream of it.
+        :param mutations: optional mutations relative to the gene (protein coords).
+        :return: a list of :class:`PrimerSet` (at least one).
+        """
+        gene = gene_cds.upper().strip()
+        upstream = upstream_flank.upper().strip()
+        downstream = downstream_flank.upper().strip()
+        if not gene:
+            raise ValueError("gene_cds must be a non-empty DNA sequence.")
+
+        if mutations:
+            # Reuse the standard design on the combined template. The CDS starts
+            # at the length of the upstream flank, so configure the generator to
+            # that offset (it must be a multiple of 3 for codon arithmetic).
+            flank = (len(upstream) // 3) * 3
+            sub = PrimerGenerator(flank_size_bases=flank)
+            template = upstream + gene + downstream
+            return sub.generate_primers(template, mutations)
+
+        # No mutations: a single junction (cloning) primer pair.
+        gene_fwd = min(self.MAX_OVERLAP_LEN, len(gene))
+        gene_rev = min(self.MAX_OVERLAP_LEN, len(gene))
+        fwd_anneal = gene[:gene_fwd]
+        rev_anneal = gene[-gene_rev:]
+        forward_primer = upstream + fwd_anneal
+        reverse_primer = reverse_complement(downstream + rev_anneal)
+        fwd_tm = calculate_tm(fwd_anneal)
+        rev_tm = calculate_tm(rev_anneal)
+        fwd_gc, fwd_status, _ = check_gc_content(forward_primer)
+        rev_gc, rev_status, _ = check_gc_content(reverse_primer)
+        overlap_gc, overlap_status, _ = check_gc_content(fwd_anneal)
+        return [
+            PrimerSet(
+                set_id="insertion",
+                depends_on=[],
+                mutations=[],
+                all_covered_mutations=[],
+                overlap_sequence=fwd_anneal,
+                overlap_tm=calculate_tm(fwd_anneal),
+                forward_primer=forward_primer,
+                reverse_primer=reverse_primer,
+                forward_tm=fwd_tm,
+                reverse_tm=rev_tm,
+                forward_length=len(forward_primer),
+                reverse_length=len(reverse_primer),
+                overlap_length=len(fwd_anneal),
+                tm_difference=abs(fwd_tm - rev_tm),
+                forward_gc_content=fwd_gc,
+                forward_gc_status=fwd_status,
+                reverse_gc_content=rev_gc,
+                reverse_gc_status=rev_status,
+                overlap_gc_content=overlap_gc,
+                overlap_gc_status=overlap_status,
+            )
+        ]
+
     @staticmethod
     def _flatten(
         mutations: list[Mutation] | list[str] | list[list[Mutation]],

@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from primut.core.vector_map import Plasmid
 from primut.gui.app import MutagenesisApp
 from primut.gui.theme import ColorScheme
 
@@ -296,6 +297,78 @@ def test_input_page_use_db_sequence_commits_previous_on_rollover(app_instance, q
     # ...and the box now holds the database sequence's DNA as the new template.
     assert page._dna_box.get_content() == other_dna
     assert page._current_sequence_name == "OLD-01"
+
+
+def _test_plasmid() -> Plasmid:
+    """A 120 bp circular vector with a distinctive upstream (A) / downstream (T) region."""
+    seq = "A" * 40 + "G" * 40 + "T" * 40
+    return Plasmid(name="TESTV", sequence=seq, is_circular=True)
+
+
+def test_input_page_vector_ready_and_flank_capture(app_instance, qapp) -> None:
+    """A vector + insertion point make the page 'ready' and capture the flanks."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    assert not page._vector_insertion_ready()
+    assert page._capture_vector_flanks() == ("", "")
+    page._plasmid = _test_plasmid()
+    page._insertion_position = 50
+    page._update_insertion_label()
+    qapp.processEvents()
+    assert page._vector_insertion_ready()
+    upstream, downstream = page._capture_vector_flanks()
+    # Default flank is 30 bp; position 50 → upstream is seq[20:50], downstream seq[50:80].
+    assert upstream == "A" * 20 + "G" * 10  # seq[20:50]
+    assert downstream == "G" * 30  # seq[50:80]
+    assert "50" in page._insertion_label.text()
+
+
+def test_input_page_insertion_selected_updates_label(app_instance, qapp) -> None:
+    """Selecting a position on the map records it and updates the label."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._plasmid = _test_plasmid()
+    page._on_insertion_selected(70)
+    qapp.processEvents()
+    assert page._insertion_position == 70
+    assert "70" in page._insertion_label.text()
+
+
+def test_input_page_vector_primers_carry_flanks(app_instance, qapp) -> None:
+    """The first/last primers are designed against the captured vector flanks (DNA-only)."""
+    from primut.core.primer_design import PrimerGenerator
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # A 60 bp gene (M + 18 E + stop) and a vector with A upstream / T downstream flanks.
+    gene = "ATG" + "GAA" * 18 + "TAA"
+    page._dna_box.set_content(gene)
+    page._last_dna = gene
+    page._plasmid = _test_plasmid()
+    page._insertion_position = 60  # middle of the vector (G-rich region)
+    qapp.processEvents()
+    upstream, downstream = page._capture_vector_flanks()
+    assert upstream and downstream
+    # Design the insertion primers exactly as _run_workflow does.
+    gen = PrimerGenerator()
+    sets = gen.generate_insertion_primers(gene, upstream, downstream, ["E2K", "E19K"])
+    assert len(sets) >= 2
+    # The upstream group's reverse primer carries the RC of the upstream flank;
+    # the downstream group's forward primer carries the downstream flank.
+    first, last = sets[0], sets[-1]
+    from primut.core.sequence import reverse_complement
+
+    assert reverse_complement(upstream[:10]) in first.reverse_primer or "G" * 8 in first.reverse_primer
+    assert "G" * 8 in last.forward_primer or reverse_complement(downstream[:10]) in last.forward_primer
+    # All primer sequences are pure DNA (the single source of truth).
+    for ps in sets:
+        assert set(ps.forward_primer) <= set("ACGT")
+        assert set(ps.reverse_primer) <= set("ACGT")
 
 
 def test_settings_page_has_translation_table_combo(app_instance) -> None:

@@ -40,6 +40,7 @@ src/primut/
 │   ├── build_order.py       # BuildOrderPlanner: greedy build-order optimisation  [pure Python]
 │   ├── alignment.py         # Pairwise alignment + mutation extraction from FASTA  [biopython]
 │   ├── variant_sequence.py  # Build variant protein sequences (WT translate + apply mutations) for the alignment  [pure Python]
+│   ├── vector_map.py        # Plasmid/vector parsing (Biopython) + circular flanking DNA + insertion template  [biopython]
 │   ├── graph_svg.py         # Strategy diagrams (primer design, build-order DAG, SLiCE) as pure SVG strings  [pure Python]
 │   └── config.py            # ConfigManager: persistent key-value settings  [pydantic]
 │
@@ -70,6 +71,7 @@ src/primut/
 │   ├── residue_colors.py    # Per-residue colour schemes for the sequence view  [pure Python]
 │   ├── alignment_colors.py  # Alignment colour schemes (residue / conservation)  [pure Python]
 │   ├── alignment_view.py    # High-performance (QPixmap-cached) variant alignment widget  [PySide6]
+│   ├── vector_map_widget.py # Zoomable circular vector map: wheel-zoom + click-to-set insertion point  [PySide6]
 │   ├── display.py           # Pre-flight display probe (check_display / diagnose_display)
 │   ├── help_content.py      # Context-sensitive per-page help HTML (primut:// links)
 │   ├── widgets.py           # Shared widgets (ScrollableFrame, StatusBadge, SvgImageWidget, ProtocolHtmlView, HelpPanel, etc.)
@@ -1075,6 +1077,7 @@ Every selection is saved to `ConfigManager` on change and applied live (the alig
 - **Auto-commit on sequence change:** fetching, pasting, or uploading a new sequence stores the previous sequence's variants in the databank (labels include the sequence, e.g. `4HHB-01`) and clears all inputs; committing is idempotent (deduped by sequence name + mutation set)
 - **Prefix auto-default:** the variant prefix tracks the PDB code / UniProt accession (PDB preferred) while the user has not manually edited it
 - **Project name field** (new): groups the run's variants in the databank. Defaults to the sequence name (PDB/UniProt) when left blank; `_commit_variants()` tags each stored variant with `project=self._project_name()`.
+- **Vector / plasmid section** (spec §2.6): an **Upload vector map** button (GenBank/EMBL/FASTA), a **zoomable circular `VectorMapWidget`** (scroll-wheel zoom, click-to-set insertion point), and an insertion-point label. When a vector + insertion point are set, `_capture_vector_flanks()` computes the upstream/downstream vector flanks (length `config.vector_flank_bases`, default 30 bp) and the workflow designs the first/last primers against them via `PrimerGenerator.generate_insertion_primers(gene, upstream, downstream, mutations)` instead of the plain `generate_primers`.
 - Parameters: Max mutations per step (1 or 2), Variant prefix, Skip databank checkbox, Protocol mode (standard / colony-based)
 - **Saved workflows row** (spec §5): a combo of `workflow_io.list_workflows(...)` names with **Recall** / **Delete** / **Refresh** buttons — recalling populates every input field from the stored payload and re-shows the saved protocol via `app.recall_workflow(name)`
 - Action buttons: Run Complete Workflow, Undo Last Change
@@ -1102,6 +1105,18 @@ def _run_workflow(self) -> None:
 3. **Show the protocol in-window** — `ProtocolPage.show_protocol_html(html, protocol)` and switch to the Protocol page (spec §6.2).
 4. **Write `primer_sets.json`** into the output directory and point `app.output_dir` at it, so the Primer page lists this run's sets and "Open HTML in browser" finds the exported file; the Primer page is refreshed.
 5. Status: "Workflow complete — saved as '…'. N new variant(s) stored in the databank. Protocol shown below; files in …".
+
+### 6.5a `src/primut/gui/vector_map_widget.py`
+
+**Zoomable circular vector map (`VectorMapWidget`)** — the interactive control for choosing the gene-insertion point (spec §2.6):
+
+- `set_plasmid(Plasmid)` loads a Biopython-parsed vector (sequence length, circularity, annotated features).
+- **Rendering** (`paintEvent`): the backbone circle, the features as coloured arcs (coloured by feature type, labelled when the arc is wide enough), an origin tick at position 0 (top), the vector name/length in the centre, and a marker (line + dot + `pos N` label) at the current insertion position.
+- **Zoom** (`wheelEvent`): the scroll wheel scales the map radius about its centre within `_MIN_ZOOM`…`_MAX_ZOOM` (×1.2 per step), so a zoomed-in view shows a larger, more detailed arc region.
+- **Click-to-select** (`mousePressEvent`): a left-click near the backbone maps the pixel → clockwise-from-top angle → 0-based sequence position and emits `position_selected(int)`; a generous band around the backbone is the hit target.
+- `set_insertion_position(int)` / `insertion_position()` / `plasmid()` accessors.
+
+The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_map`); this widget provides the zoom + click interaction that no maintained off-the-shelf package offers (Biopython's `Bio.Graphics` is static-only). Rendering is DPI-aware (scaled font/pen sizes via `theme.scale_factor()`).
 
 ### 6.6 `src/primut/gui/pages/databank_page.py`
 

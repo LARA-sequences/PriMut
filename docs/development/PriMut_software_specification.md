@@ -70,6 +70,15 @@ For convenience, template sequences can be **stored inside PriMut** and re-calle
 ### 2.5 Codon specification
 The user may override the default codon assignment for any mutation, allowing control over the resulting DNA sequence (e.g. to avoid restriction sites or optimise codon usage).
 
+### 2.6 Vector / plasmid insertion
+The target gene (the CDS in the DNA box) can be inserted into a **vector / plasmid** at a user-chosen site, for gene-cloning and junction-spanning primer design. The user:
+
+1. **Uploads a vector map** (GenBank, EMBL, or FASTA). The map is parsed with **Biopython** (`primut.core.vector_map`), which is the well-tested package reused for sequence-file parsing; the circular sequence and its annotated features (genes, CDS, promoters, …) are extracted.
+2. **Selects the insertion point** on a **zoomable circular vector map** (the `VectorMapWidget`): the scroll wheel zooms the map and a click on the backbone sets the insertion position. There is no maintained off-the-shelf *interactive* plasmid-map widget in Python, so PriMut renders the map itself (Biopython-parsed features as coloured arcs) and provides the zoom + click interaction.
+3. **Runs the workflow.** The **first and last primers** are designed against the *real vector flanking DNA* — the sequence immediately upstream and downstream of the insertion site (length configurable, default **30 bp**, matching the CDS flank convention; see Settings → Sequence → "Vector flank for gene insertion"). The forward (first) primer carries the upstream vector tail and the reverse (last) primer carries the downstream vector tail; with mutations, the upstream-most and downstream-most primer sets extend into these flanks.
+
+**DNA is the single source of truth.** For *all* primer design — standard SDM and gene insertion — PriMut designs primers from the **nucleotide** sequence only. Amino-acid (protein) sequences are derived solely for display, mutation-coordinate convenience, and provenance; they are never used to reconstruct or drive primer DNA. The vector flanks, the gene CDS, and every primer are nucleotide strings.
+
 ---
 
 ## 3. Primer Design Details
