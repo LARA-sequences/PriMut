@@ -191,3 +191,20 @@ def plan_correction(
         primer_sets=primer_sets,
         protocol=protocol,
     )
+
+
+def correction_constructs(plan: CorrectionPlan) -> list[tuple[str, list[str]]]:
+    """
+    Return the new constructs a correction creates, as ``(label, mutations)`` pairs.
+
+    These are the corrected products (the protocol's new variants, e.g.
+    ``V-01-fix-01``) — *not* the obtained base template. Storing them in the
+    variant databank is what makes the correction **re-iteratable**: a corrected
+    product can be sequenced, and if it still fails, corrected again.
+
+    :param plan: a :class:`CorrectionPlan`.
+    :return: ``(label, mutation-list)`` pairs, in the protocol's order.
+    """
+    if plan.protocol is None:
+        return []
+    return [(v.label, list(v.mutations)) for v in plan.protocol.all_variants]

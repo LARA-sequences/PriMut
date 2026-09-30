@@ -1245,6 +1245,47 @@ def test_correction_dialog_generate_and_save(app_instance, qapp, template_dna) -
     assert any("A-01 correction" in n for n in names)
 
 
+def test_correction_save_stores_construct_for_reiteration(app_instance, qapp, template_dna) -> None:
+    """Saving stores the corrected construct in the databank so it can be re-corrected."""
+    from primut.io import databank_io
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N,L3A,R5L")])
+    from primut.gui.dialogs import CorrectionDialog
+
+    dialog = CorrectionDialog(None, app_instance, "A-01")
+    qapp.processEvents()
+    dialog._obtained_entry.setPlainText("K2N,L3A")  # R5L failed
+    dialog._generate()
+    dialog._save()
+    qapp.processEvents()
+    # The corrected construct is now in the databank, in the same project.
+    corrected = databank_io.variants_for_project(app_instance.engine, "Alpha")
+    fix_labels = [v.label for v in corrected if v.label.startswith("A-01-fix")]
+    assert fix_labels, "the corrected construct was not stored in the databank"
+    # It carries the full intended set and the WT DNA (so it can be corrected again).
+    fix = databank_io.get_variant(app_instance.engine, fix_labels[0])
+    assert fix is not None
+    assert set((fix.mutations or "").split(",")) == {"K2N", "L3A", "R5L"}
+    assert fix.dna == template_dna
+    # Re-iteratable: opening the correction dialog on the corrected construct works.
+    re_dialog = CorrectionDialog(None, app_instance, fix_labels[0])
+    qapp.processEvents()
+    assert re_dialog._intended_list() == ["K2N", "L3A", "R5L"]
+    # Idempotent: saving the same correction again does not duplicate the construct.
+    dialog._save()
+    qapp.processEvents()
+    assert (
+        len(
+            [
+                v
+                for v in databank_io.variants_for_project(app_instance.engine, "Alpha")
+                if v.label.startswith("A-01-fix")
+            ]
+        )
+        == 1
+    )
+
+
 def test_databank_lists_projects(app_instance, qapp, template_dna) -> None:
     """The databank page first lists the distinct projects with counts."""
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])

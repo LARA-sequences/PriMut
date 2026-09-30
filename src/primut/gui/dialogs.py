@@ -312,17 +312,19 @@ class CorrectionDialog(QDialog):
         self._save_button.setEnabled(True)
 
     def _save(self) -> None:
-        """Save the generated correction pathway as a recallable workflow."""
-        from primut.io import workflow_io
+        """Save the correction pathway as a recallable workflow and store the corrected constructs."""
+        from primut.core.correction import correction_constructs
+        from primut.io import databank_io, workflow_io
         from primut.protocol_html import render_html
 
         if self._plan is None or self._plan.protocol is None:
             return
         plan = self._plan
+        engine = _engine(self._app)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        name = workflow_io.unique_workflow_name(_engine(self._app), f"{self._label} correction {stamp}")
+        name = workflow_io.unique_workflow_name(engine, f"{self._label} correction {stamp}")
         workflow_io.save_workflow(
-            _engine(self._app),
+            engine,
             name=name,
             dna=plan.template_dna,
             mutations=",".join(plan.missing_mutations),
@@ -330,7 +332,29 @@ class CorrectionDialog(QDialog):
             protocol=plan.protocol,
             html=getattr(self, "_plan_html", "") or render_html(plan.protocol),
         )
-        self._result.appendPlainText(f"\nSaved as workflow: {name}")
+
+        # Store each corrected construct in the databank so the product can be
+        # sequenced and corrected again (the re-iteration loop). They inherit the
+        # original variant's WT DNA + project so a later correction can be planned.
+        variant = databank_io.get_variant(engine, self._label)
+        project = variant.project if variant is not None else None
+        wt_label = variant.wt_label if variant is not None else None
+        stored: list[str] = []
+        for construct_label, mutations in correction_constructs(plan):
+            if databank_io.get_variant(engine, construct_label) is None:
+                databank_io.add_variant(
+                    engine,
+                    construct_label,
+                    ",".join(mutations),
+                    dna=self._wt_dna or None,
+                    wt_label=wt_label,
+                    project=project,
+                )
+            stored.append(construct_label)
+        stored_note = (
+            f"\nStored {len(stored)} corrected construct(s) in the databank: {', '.join(stored)}" if stored else ""
+        )
+        self._result.appendPlainText(f"\nSaved as workflow: {name}{stored_note}")
         if self._on_done is not None:
             self._on_done()
 

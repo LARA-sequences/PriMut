@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from primut.core.correction import CorrectionPlan, missing_mutations, plan_correction
+from primut.core.correction import CorrectionPlan, correction_constructs, missing_mutations, plan_correction
 from primut.core.mutation import apply_mutations, parse_mutation
 
 
@@ -87,3 +87,22 @@ def test_correction_multiple_missing(template_dna: str) -> None:
     assert plan.missing_mutations == ["K2N", "R5L", "V6F"]
     flat = {m for ps in plan.primer_sets for m in ps.mutations}
     assert flat == {"K2N", "R5L", "V6F"}
+
+
+def test_correction_constructs_are_the_new_products(template_dna: str) -> None:
+    """correction_constructs returns the corrected products (not the base template)."""
+    plan = plan_correction("V-01", ["K2N", "L3A", "R5L"], ["K2N", "L3A"], template_dna)
+    constructs = correction_constructs(plan)
+    labels = [label for label, _muts in constructs]
+    # The corrected product is returned; the obtained base ("V-01") is not.
+    assert labels
+    assert "V-01" not in labels
+    # Each construct carries the full intended set (the correction target).
+    for _label, muts in constructs:
+        assert set(muts) == {"K2N", "L3A", "R5L"}
+
+
+def test_correction_constructs_empty_without_protocol() -> None:
+    """A no-correction plan (no protocol) yields no constructs to store."""
+    plan = plan_correction("V-01", ["K2N"], ["K2N"], "ATGAAATAG")
+    assert correction_constructs(plan) == []

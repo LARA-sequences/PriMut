@@ -564,6 +564,7 @@ class BuildOrderPlanner:
   2. Build the **obtained product's DNA** = `apply_mutations(wt_dna, obtained)` (the WT template with the obtained mutations applied) — the sequence physically present.
   3. Design primers for the **missing** mutations **relative to the obtained product** via `PrimerGenerator` (so the primers anneal to the obtained sequence, not the WT).
   4. Build the correction `Protocol` via `BuildOrderPlanner` with the obtained variant as the existing template and the intended set as the target, yielding a minimal `obtained → intended` pathway.
+- `correction_constructs(plan) -> list[tuple[str, list[str]]]` — the new corrected products (the protocol's `all_variants`, e.g. `V-01-fix-01`), excluding the obtained base. Storing these in the databank is what makes the correction re-iteratable.
 - The DNA is the single source of truth; amino-acid coordinates only identify the missing mutations.
 
 ### 3.2b Tests
@@ -1227,7 +1228,7 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
 | `SequenceManagementDialog` | Load/delete saved sequences |
 | `AddVariantsDialog` | Add new variants to databank |
 | `VariantEditorDialog` | Edit variant mutations |
-| `CorrectionDialog` | Correction workflow: record obtained (sequenced) mutations, show the missing ones, generate + save a re-iteration pathway (spec §5.4) |
+| `CorrectionDialog` | Correction workflow: record obtained (sequenced) mutations, show the missing ones, generate the pathway, and on save store it as a workflow **and** the corrected constructs in the databank (re-iteratable, spec §5.4) |
 | `PrimerEditorDialog` | Per-primer sequence editor with ± 5′/3′ base buttons |
 | `LabelSelectionDialog` | Herma 10900 label position picker |
 | `ValidationWarningDialog` | Show validation warnings |
