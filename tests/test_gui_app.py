@@ -305,6 +305,17 @@ def _test_plasmid() -> Plasmid:
     return Plasmid(name="TESTV", sequence=seq, is_circular=True)
 
 
+def _test_plasmid_with_gene() -> Plasmid:
+    """A plasmid carrying one annotated CDS whose protein is verifiable."""
+    from primut.core.plasmid_map import PlasmidFeature
+
+    cds = "ATG" + "GAA" * 8 + "TAA"  # 30 bp → M + 8×E + stop
+    backbone = "ACGT" * 30  # 120 bp
+    seq = backbone[:20] + cds + backbone[20 + 30 :]
+    feature = PlasmidFeature(name="gfp", start=20, end=20 + 30, feature_type="CDS", strand=1, location="21..50")
+    return Plasmid(name="PG", sequence=seq, is_circular=True, features=[feature])
+
+
 def test_input_page_plasmid_ready_and_flank_capture(app_instance, qapp) -> None:
     """A plasmid + insertion point make the page 'ready' and capture the flanks."""
     from primut.gui.pages.input_page import InputPage
@@ -1947,6 +1958,118 @@ def test_databank_double_click_ignores_plain_variant(app_instance, qapp) -> None
     db._on_row_double_clicked("not-a-plasmid")
     qapp.processEvents()
     assert app_instance._stack.currentWidget() is current_before
+
+
+def test_plasmid_page_populates_gene_combo(app_instance, qapp) -> None:
+    """Loading an annotated plasmid fills the gene combo with its CDS features."""
+    page = app_instance._page("PlasmidPage")
+    assert page is not None
+    page._enter_selection_mode(_test_plasmid_with_gene())
+    qapp.processEvents()
+    # The combo lists the one annotated gene (plus nothing else).
+    assert page._gene_combo.count() == 1
+    assert "gfp" in page._gene_combo.itemText(0)
+
+
+def test_plasmid_page_select_gene_marks_map(app_instance, qapp) -> None:
+    """Selecting a gene from the combo marks it on the map and captures its CDS."""
+    page = app_instance._page("PlasmidPage")
+    assert page is not None
+    page._enter_selection_mode(_test_plasmid_with_gene())
+    qapp.processEvents()
+    # Select the (only) gene in the combo.
+    page._gene_combo.setCurrentIndex(0)
+    qapp.processEvents()
+    # The gene is marked on the map (a selected-gene arc, distinct from an insert).
+    assert page._map.selected_gene() is not None
+    assert page._map.inserted_gene() is None
+    # The CDS was captured and the authoritative protein is the translated CDS.
+    assert page._gene  # the CDS DNA
+    assert page._gene_name == "gfp"
+    assert page._selected_gene_protein  # translated from the annotation
+    assert page._gene_result_frame.isVisibleTo(page) or page._gene_result_frame.isVisible()
+
+
+def test_plasmid_page_find_gene_prioritises_uploaded_protein(app_instance, qapp, tmp_path) -> None:
+    """Find gene locates the feature and uses the uploaded protein (priority)."""
+    from primut.core import plasmid_map
+
+    page = app_instance._page("PlasmidPage")
+    assert page is not None
+    plasmid = _test_plasmid_with_gene()
+    page._enter_selection_mode(plasmid)
+    qapp.processEvents()
+    # The uploaded protein (authoritative) matches the annotated CDS.
+    protein = "M" + "E" * 8 + "*"
+    fasta = tmp_path / "gene.fasta"
+    fasta.write_text(f">gfp\n{protein}\n", encoding="utf-8")
+
+    # Drive _find_gene without the file dialog by pointing the picker at our file.
+    from unittest.mock import patch
+
+    with patch("primut.gui.pages.plasmid_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
+        page._find_gene()
+    qapp.processEvents()
+
+    # The located feature is marked on the map.
+    assert page._map.selected_gene() is not None
+    # The uploaded protein is the authoritative gene protein (priority over annotation).
+    assert page._selected_gene_protein == protein
+    # The combo is synced to the located feature.
+    assert "gfp" in page._gene_combo.currentText()
+    # The status reports a confident match (the annotation is correct).
+    assert "GenBank annotation looks correct" in page._status_label.text()
+    # Sanity: the located feature is the annotated CDS.
+    assert page._selected_gene_feature is not None
+    assert page._selected_gene_feature.name == "gfp"
+    del plasmid_map
+
+
+def test_plasmid_page_find_gene_warns_on_low_match(app_instance, qapp, tmp_path) -> None:
+    """A poor protein match still selects the best feature but flags the annotation."""
+    from pathlib import Path
+
+    page = app_instance._page("PlasmidPage")
+    assert page is not None
+    page._enter_selection_mode(_test_plasmid_with_gene())
+    qapp.processEvents()
+    # A protein that is mostly different from the annotated CDS.
+    protein = "M" + "R" * 9  # different from M + 8×E + *
+    fasta = tmp_path / "gene.fasta"
+    fasta.write_text(f">gfp\n{protein}\n", encoding="utf-8")
+
+    from unittest.mock import patch
+
+    with patch("primut.gui.pages.plasmid_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
+        page._find_gene()
+    qapp.processEvents()
+
+    # The best (only) feature is still selected and marked.
+    assert page._map.selected_gene() is not None
+    # The uploaded protein is still authoritative.
+    assert page._selected_gene_protein == protein
+    # The low match is flagged.
+    assert "annotation may be incorrect" in page._status_label.text()
+    del Path
+
+
+def test_plasmid_page_selected_gene_survives_refresh(app_instance, qapp) -> None:
+    """A gene selected from the plasmid is not clobbered by _refresh_gene."""
+    page = app_instance._page("PlasmidPage")
+    assert page is not None
+    # Put a different WT on the Input page (would clobber a non-selected gene).
+    app_instance._page("InputPage")._last_dna = "ATGAAAGCTTTTAG"
+    page._enter_selection_mode(_test_plasmid_with_gene())
+    qapp.processEvents()
+    page._gene_combo.setCurrentIndex(0)
+    qapp.processEvents()
+    selected_cds = page._gene
+    assert selected_cds  # captured from the plasmid annotation
+    # Refreshing (e.g. on showEvent) must keep the selected plasmid gene.
+    page._refresh_gene()
+    qapp.processEvents()
+    assert page._gene == selected_cds
+    assert "selected from plasmid" in page._gene_label.text()
 
 
 def test_alignment_view_double_click_signal(app_instance, qapp) -> None:

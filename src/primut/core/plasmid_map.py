@@ -191,6 +191,115 @@ def parse_plasmid(path: Path | str) -> Plasmid:
     return plasmid_from_record(record)
 
 
+#: Feature types that denote a protein-coding gene (candidates for "the gene").
+_GENE_FEATURE_TYPES = ("CDS", "gene", "mRNA")
+
+
+def gene_features(plasmid: Plasmid) -> list[PlasmidFeature]:
+    """
+    Return the protein-coding gene features of a plasmid, in map order.
+
+    These are the ``CDS`` / ``gene`` / ``mRNA`` annotations — the candidates for
+    the "gene of interest" the user is locating on the map.
+
+    :param plasmid: the parsed plasmid.
+    :return: the gene features (possibly empty).
+    """
+    return [f for f in plasmid.features if f.feature_type in _GENE_FEATURE_TYPES]
+
+
+def translate_feature(plasmid: Plasmid, feature: PlasmidFeature, table: int = 11) -> str:
+    """
+    Translate a gene feature's CDS to a one-letter protein sequence.
+
+    The feature's bounds are sliced from the plasmid sequence (with circular
+    wrap-around), the strand is honoured (the reverse complement is used for the
+    minus strand), and the result is translated with the given genetic-code table.
+
+    :param plasmid: the parsed plasmid (source of the sequence).
+    :param feature: the gene feature to translate.
+    :param table: the Biopython genetic-code table number (default 11, standard).
+    :return: the one-letter protein sequence (may be empty or raise on bad input).
+    """
+    from primut.core.sequence import reverse_complement, translate_dna_to_protein
+
+    cds = feature_cds(plasmid, feature)
+    if feature.strand == -1:
+        cds = reverse_complement(cds)
+    if not cds:
+        return ""
+    return translate_dna_to_protein(cds, table=table)
+
+
+def feature_cds(plasmid: Plasmid, feature: PlasmidFeature) -> str:
+    """
+    Return the nucleotide CDS of a feature (5′→3′ on its strand), with circular wrap.
+
+    :param plasmid: the parsed plasmid.
+    :param feature: the feature to slice.
+    :return: the CDS substring (empty if the bounds are invalid).
+    """
+    n = plasmid.length
+    if n == 0 or feature.end <= feature.start:
+        return ""
+    if not plasmid.is_circular:
+        start = max(0, min(feature.start, n))
+        end = max(0, min(feature.end, n))
+        return plasmid.sequence[start:end]
+    start = feature.start % n
+    end = feature.end % n
+    if end > start:
+        return plasmid.sequence[start:end]
+    # Wraps around the origin.
+    return plasmid.sequence[start:] + plasmid.sequence[:end]
+
+
+def find_gene_in_plasmid(plasmid: Plasmid, protein: str, table: int = 11) -> tuple[PlasmidFeature | None, float]:
+    """
+    Locate the gene in a plasmid that best matches a protein sequence.
+
+    Each protein-coding gene feature (``CDS``/``gene``/``mRNA``) is translated and
+    aligned against ``protein``; the feature with the highest identity is returned
+    together with that identity. This both *finds* the gene on the map and *checks*
+    whether the GenBank annotation is correct (a low identity against the best
+    feature signals a possible annotation error).
+
+    :param plasmid: the parsed plasmid.
+    :param protein: the reference protein sequence (one-letter).
+    :param table: the Biopython genetic-code table number (default 11, standard).
+    :return: ``(best_feature, identity)`` where ``best_feature`` is ``None`` when
+        there are no gene features or no protein to match, and ``identity`` is the
+        best identity (0-1, 0 when no match).
+    """
+    from primut.core.alignment import align_proteins
+
+    query = protein.strip().upper()
+    if not query:
+        return None, 0.0
+    best_feature: PlasmidFeature | None = None
+    best_identity = 0.0
+    for feature in gene_features(plasmid):
+        try:
+            translated = translate_feature(plasmid, feature, table=table)
+        except ValueError:
+            continue
+        if not translated:
+            continue
+        aligned_ref, aligned_variant, _score = align_proteins(translated, query)
+        matched = 0
+        n_aligned = 0
+        for r, v in zip(aligned_ref, aligned_variant, strict=False):
+            if r != "-" and v != "-":
+                n_aligned += 1
+                if r == v:
+                    matched += 1
+        identity = matched / n_aligned if n_aligned else 0.0
+        if identity > best_identity:
+            best_identity = identity
+            best_feature = feature
+    return best_feature, best_identity
+
+
 def _wrap_slice(sequence: str, start: int, length: int, circular: bool) -> str:
     """
     Return ``length`` nucleotides from ``start`` (0-based) on a (circular) sequence.

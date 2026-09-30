@@ -1,14 +1,27 @@
 """
-Plasmid page: full-screen plasmid map for gene insertion.
+Plasmid page: full-screen plasmid map for locating and working with a gene.
 
 A dedicated page that shows the :class:`~primut.gui.plasmid_map_widget.PlasmidMapWidget`
-at full size. The user uploads a plasmid map, the map shows the nucleotide bases and
-every-10th base numbers, and clicking the backbone selects an insertion position (the
-selected base + position are shown). Choosing the position inserts the current WT gene
-at that site, stores the full-length plasmid construct (plasmid + gene) in the DNA
-sequence databank (role = plasmid), and switches the page to a **result** view: the
-plasmid with the inserted gene marked by a coloured arc + label, with the construct's
-DNA and its protein translation displayed underneath.
+at full size. The default workflow:
+
+1. **Upload** an annotated plasmid map (a GenBank/EMBL file whose plasmid already
+   contains the gene of interest). The map shows the backbone, the annotated
+   features (genes/CDS as arcs), and the nucleotide bases + every-10th numbers.
+2. **Select the gene** on the map — either pick it from the *Gene* list (the
+   plasmid's annotated CDS/gene features) or press **Find gene** to upload a
+   protein FASTA. The uploaded protein is aligned against each annotated CDS to
+   *find and mark* the matching gene, and to *check whether the GenBank gene
+   annotation is correct* (the match identity is reported).
+3. The **uploaded protein sequence always takes priority** over the GenBank
+   annotation: it is the authoritative gene protein, and "Find gene" determines
+   which feature is the gene. The selected gene is highlighted on the map and its
+   CDS + protein are shown in the result view below.
+
+The map is also interactive for the *insertion* use case: clicking the backbone
+selects an insertion position, and **Insert gene** splices the current WT gene
+(from the User Input page) into the plasmid at that site, storing the full-length
+construct in the DNA sequence databank (role = plasmid) and switching to a result
+view.
 
 A stored plasmid construct can also be opened here directly (e.g. by double-clicking
 its row in the sequence databank), which re-renders the full-screen result view.
@@ -20,18 +33,36 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from primut.gui.plasmid_map_widget import PlasmidMapWidget
 from primut.gui.widgets import PlaceholderTextEdit, ScrollableFrame
 
 if TYPE_CHECKING:
-    from primut.core.plasmid_map import Plasmid
+    from primut.core.plasmid_map import Plasmid, PlasmidFeature
     from primut.gui.app import MutagenesisApp
 
 
 #: Colour used to mark the inserted gene arc.
 _GENE_ARC_COLOR = "#4CAF50"
+
+#: Colour used to highlight the selected gene (a feature already on the plasmid).
+_SELECTED_GENE_COLOR = "#F59E0B"
+
+#: Identity (0-1) at or above which a "Find gene" match is considered a confident
+#: annotation (the uploaded protein matches the GenBank-annotated CDS).
+_ANNOTATION_CONFIDENT = 0.95
 
 
 class PlasmidPage(ScrollableFrame):
@@ -55,8 +86,14 @@ class PlasmidPage(ScrollableFrame):
         self._gene_name: str = ""
         self._construct_name: str = ""
         self._plasmid_meta: dict[str, Any] = {}
+        # Gene-of-interest state: the annotated feature selected on the map, and the
+        # authoritative (uploaded) protein that takes priority over the annotation.
+        self._selected_gene_feature: PlasmidFeature | None = None
+        self._selected_gene_protein: str = ""
+        # Maps a gene combo display string back to its feature index (for the combo).
+        self._gene_feature_index: list[int] = []
 
-        heading = QLabel("Plasmid — Gene Insertion")
+        heading = QLabel("Plasmid — Gene selection & insertion")
         heading.setProperty("role", "heading")
         heading.setStyleSheet(f"color: {palette.fg};")
         layout.addWidget(heading, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -67,6 +104,7 @@ class PlasmidPage(ScrollableFrame):
         ctrl.setContentsMargins(0, 0, 0, 0)
         upload = QPushButton("Upload plasmid map")
         upload.setCursor(Qt.CursorShape.PointingHandCursor)
+        upload.setToolTip("Load an annotated plasmid (GenBank/EMBL/FASTA) that contains the gene of interest")
         upload.clicked.connect(self._upload_plasmid)
         ctrl.addWidget(upload)
         self._gene_label = QLabel("Gene: not loaded")
@@ -75,15 +113,40 @@ class PlasmidPage(ScrollableFrame):
         ctrl.addWidget(self._gene_label, 1)
         self._insert_button = QPushButton("Insert gene")
         self._insert_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._insert_button.setToolTip(
+            "Splice the current WT gene (User Input page) into the plasmid at the clicked position"
+        )
         self._insert_button.setEnabled(False)
         self._insert_button.clicked.connect(self._insert_gene)
         ctrl.addWidget(self._insert_button)
-        self._back_button = QPushButton("← New insertion")
+        self._back_button = QPushButton("← New selection")
         self._back_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._back_button.setVisible(False)
         self._back_button.clicked.connect(self._back_to_selection)
         ctrl.addWidget(self._back_button)
         layout.addWidget(controls)
+
+        # Gene selection row: pick the gene of interest from the annotated features,
+        # or "Find gene" to locate it from an uploaded protein FASTA.
+        gene_row = QWidget()
+        gene_row_layout = QHBoxLayout(gene_row)
+        gene_row_layout.setContentsMargins(0, 4, 0, 0)
+        gene_row_layout.setSpacing(8)
+        gene_row_layout.addWidget(QLabel("Gene:"))
+        self._gene_combo = QComboBox()
+        self._gene_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._gene_combo.setToolTip("The gene of interest, chosen from the plasmid's annotated CDS/gene features.")
+        self._gene_combo.currentIndexChanged.connect(self._on_gene_selected)
+        gene_row_layout.addWidget(self._gene_combo, 1)
+        find_btn = QPushButton("Find gene")
+        find_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        find_btn.setToolTip(
+            "Upload a protein FASTA. It is aligned against the annotated CDS to find "
+            "and mark the matching gene, and to check the GenBank annotation."
+        )
+        find_btn.clicked.connect(self._find_gene)
+        gene_row_layout.addWidget(find_btn)
+        layout.addWidget(gene_row)
 
         self._status_label = QLabel("Upload a plasmid map to begin.")
         self._status_label.setStyleSheet(f"color: {palette.fg_secondary};")
@@ -103,6 +166,26 @@ class PlasmidPage(ScrollableFrame):
         map_scroll.setWidgetResizable(True)
         map_scroll.setFixedHeight(map_size)
         layout.addWidget(map_scroll)
+
+        # Selected-gene result area: the located/selected gene's CDS + protein.
+        self._gene_result_frame = QFrame()
+        gene_result_layout = QVBoxLayout(self._gene_result_frame)
+        gene_result_layout.setContentsMargins(0, 6, 0, 0)
+        gene_result_layout.setSpacing(4)
+        self._gene_result_title = QLabel("")
+        self._gene_result_title.setStyleSheet(f"color: {palette.fg}; font-weight: bold;")
+        gene_result_layout.addWidget(self._gene_result_title)
+        self._gene_cds_display = PlaceholderTextEdit(placeholder="")
+        self._gene_cds_display.setReadOnly(True)
+        gene_result_layout.addWidget(self._gene_cds_display)
+        self._gene_protein_label = QLabel("")
+        self._gene_protein_label.setStyleSheet(f"color: {palette.fg_secondary};")
+        gene_result_layout.addWidget(self._gene_protein_label)
+        self._gene_protein_display = PlaceholderTextEdit(placeholder="")
+        self._gene_protein_display.setReadOnly(True)
+        gene_result_layout.addWidget(self._gene_protein_display)
+        self._gene_result_frame.setVisible(False)
+        layout.addWidget(self._gene_result_frame)
 
         # Result area: the construct's DNA + protein translation underneath.
         self._result_frame = QFrame()
@@ -136,8 +219,19 @@ class PlasmidPage(ScrollableFrame):
     # ------------------------------------------------------------------
 
     def _refresh_gene(self) -> None:
-        """Load the current WT gene (from the Input page, else the project's WT)."""
+        """
+        Load the current gene.
+
+        A gene already selected from the plasmid map (via the gene list or
+        "Find gene") takes priority and is preserved; otherwise the WT gene is
+        taken from the Input page (else the project's WT) for the insertion flow.
+        """
         from primut.io import wt_io
+
+        # A gene selected from the plasmid is authoritative and must not be clobbered.
+        if self._selected_gene_feature is not None and self._gene:
+            self._gene_label.setText(f"Gene: {self._gene_name}  ({len(self._gene)} bp)  ·  selected from plasmid")
+            return
 
         input_page = self._app._page("InputPage")
         gene = ""
@@ -154,12 +248,12 @@ class PlasmidPage(ScrollableFrame):
             self._gene_name = gene_name or "WT gene"
             self._gene_label.setText(f"Gene: {self._gene_name}  ({len(gene)} bp)")
             self._status_label.setText(
-                f"Loaded gene {self._gene_name!r}. Upload a plasmid and click the map to set the insertion point."
+                f"Loaded gene {self._gene_name!r}. Upload a plasmid, then select a gene or set an insertion point."
             )
         else:
             self._gene = ""
             self._gene_name = ""
-            self._gene_label.setText("Gene: not loaded (set a WT DNA on the User Input page)")
+            self._gene_label.setText("Gene: not loaded (select a gene on the map, or set a WT DNA on User Input)")
         del wt_io
 
     def _sequence_name(self, input_page: Any) -> str:
@@ -204,7 +298,7 @@ class PlasmidPage(ScrollableFrame):
     # ------------------------------------------------------------------
 
     def _upload_plasmid(self) -> None:
-        """Open a file picker and load a plasmid map at full size."""
+        """Open a file picker and load an annotated plasmid map at full size."""
         from primut.core import plasmid_map
 
         path, _ = QFileDialog.getOpenFileName(
@@ -221,21 +315,35 @@ class PlasmidPage(ScrollableFrame):
             self._status_label.setText(f"Could not parse plasmid map: {exc}")
             return
         self._enter_selection_mode(plasmid)
-        self._status_label.setText(
-            f"Loaded plasmid {plasmid.name!r} ({plasmid.length} bp). Click the map to set the insertion point."
-        )
+        genes = plasmid_map.gene_features(plasmid)
+        if genes:
+            message = (
+                f"Loaded plasmid {plasmid.name!r} — {plasmid.length} bp, "
+                f"{len(genes)} annotated genes. Select a gene or press Find gene."
+            )
+        else:
+            message = (
+                f"Loaded plasmid {plasmid.name!r} — {plasmid.length} bp. "
+                f"No annotated genes; click the map to set an insertion point."
+            )
+        self._status_label.setText(message)
 
     def _enter_selection_mode(self, plasmid: Plasmid) -> None:
-        """Show the plasmid in selection mode (bases on, no gene arc)."""
+        """Show the plasmid in selection mode (bases on, no arcs, gene combo reset)."""
         self._plasmid = plasmid
         self._map.set_plasmid(plasmid)
         self._map.set_show_bases(True)
         self._map.clear_inserted_gene()
+        self._map.clear_selected_gene()
         self._result_frame.setVisible(False)
+        self._gene_result_frame.setVisible(False)
         self._insert_button.setVisible(True)
         self._insert_button.setEnabled(False)
         self._back_button.setVisible(False)
         self._plasmid_meta = {}
+        self._selected_gene_feature = None
+        self._selected_gene_protein = ""
+        self._populate_gene_combo()
 
     def _on_position_selected(self, position: int) -> None:
         """Record the insertion point and enable the insert button."""
@@ -250,8 +358,170 @@ class PlasmidPage(ScrollableFrame):
         if self._plasmid is not None:
             self._enter_selection_mode(self._plasmid)
             self._status_label.setText(
-                f"Plasmid {self._plasmid.name!r} loaded. Click the map to set the insertion point."
+                f"Plasmid {self._plasmid.name!r} loaded. Select a gene, or click the map to set an insertion point."
             )
+
+    # ------------------------------------------------------------------
+    # Gene selection (the gene of interest, already on the plasmid)
+    # ------------------------------------------------------------------
+
+    def _populate_gene_combo(self) -> None:
+        """
+        Fill the gene combo with the plasmid's annotated CDS/gene features.
+
+        :return: None.
+        """
+        from primut.core import plasmid_map
+
+        self._gene_feature_index = []
+        self._gene_combo.blockSignals(True)
+        self._gene_combo.clear()
+        if self._plasmid is None:
+            self._gene_combo.addItem("(no plasmid loaded)")
+            self._gene_combo.blockSignals(False)
+            return
+        genes = plasmid_map.gene_features(self._plasmid)
+        if not genes:
+            self._gene_combo.addItem("(no annotated genes)")
+            self._gene_combo.blockSignals(False)
+            return
+        for index, feature in enumerate(genes):
+            label = f"{feature.name}  ·  {feature.location}"
+            self._gene_combo.addItem(label)
+            self._gene_feature_index.append(index)
+        # Start with no gene selected (index -1) so the user explicitly chooses one;
+        # this also guarantees the first pick fires currentIndexChanged.
+        self._gene_combo.setCurrentIndex(-1)
+        self._gene_combo.blockSignals(False)
+
+    def _on_gene_selected(self, index: int) -> None:
+        """Select the gene at the combo's index (manual selection from the list)."""
+        if index < 0 or index >= len(self._gene_feature_index) or self._plasmid is None:
+            return
+        from primut.core import plasmid_map
+
+        genes = plasmid_map.gene_features(self._plasmid)
+        if index >= len(genes):
+            return
+        # A manual selection: the uploaded protein (if any) still takes priority for
+        # the gene protein, but the selected feature is what is highlighted.
+        self._select_gene(genes[index], protein=self._selected_gene_protein or "")
+        self._status_label.setText(
+            f"Selected gene {genes[index].name!r} ({genes[index].location}) from the plasmid annotation."
+        )
+
+    def _find_gene(self) -> None:
+        """
+        Upload a protein FASTA and use it to find + mark the matching gene.
+
+        The uploaded protein is the authoritative gene protein. Each annotated
+        CDS is translated and aligned against it; the best-matching feature is
+        selected and marked on the map, and the match identity is reported (to
+        check whether the GenBank gene annotation is correct).
+
+        :return: None.
+        """
+        from primut.core import plasmid_map
+        from primut.io.fasta import read_fasta_first
+
+        if self._plasmid is None:
+            self._status_label.setText("Upload a plasmid first.")
+            return
+        if not plasmid_map.gene_features(self._plasmid):
+            self._status_label.setText("No annotated genes on this plasmid to match against.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Find Gene — Protein FASTA", "", "Protein FASTA (*.fasta *.fa)")
+        if not path:
+            return
+        try:
+            _header, protein = read_fasta_first(path)
+        except Exception as exc:
+            self._status_label.setText(f"Could not read the protein FASTA: {exc}")
+            return
+        if not protein.strip():
+            self._status_label.setText("The protein FASTA is empty.")
+            return
+        table = int(self._app.config_manager.get_config().translation_table)
+        feature, identity = plasmid_map.find_gene_in_plasmid(self._plasmid, protein, table=table)
+        if feature is None:
+            self._status_label.setText("No gene feature matched the uploaded protein.")
+            return
+        # The uploaded protein is authoritative: it is the gene protein regardless of
+        # what the GenBank annotation translates to.
+        self._selected_gene_protein = protein.strip().upper()
+        self._select_gene(feature, protein=self._selected_gene_protein)
+        # Keep the combo in sync with the located feature.
+        self._sync_gene_combo_to_feature(feature)
+        percent = identity * 100.0
+        if identity >= _ANNOTATION_CONFIDENT:
+            self._status_label.setText(
+                f"Found gene {feature.name!r} ({feature.location}) — {percent:.1f}% match to the uploaded protein. "
+                "GenBank annotation looks correct."
+            )
+        else:
+            self._status_label.setText(
+                f"Found gene {feature.name!r} ({feature.location}) — {percent:.1f}% match to the uploaded protein. "
+                "Low match: the GenBank gene annotation may be incorrect; the uploaded protein is used."
+            )
+
+    def _sync_gene_combo_to_feature(self, feature: PlasmidFeature) -> None:
+        """Move the gene combo's selection to the given feature (no re-trigger)."""
+        from primut.core import plasmid_map
+
+        if self._plasmid is None:
+            return
+        genes = plasmid_map.gene_features(self._plasmid)
+        for combo_index, gene in enumerate(genes):
+            if gene is feature:
+                # Block the signal: _find_gene has already selected this feature (and
+                # set the authoritative protein); re-firing would just re-select it.
+                self._gene_combo.blockSignals(True)
+                self._gene_combo.setCurrentIndex(combo_index)
+                self._gene_combo.blockSignals(False)
+                return
+
+    def _select_gene(self, feature: PlasmidFeature, protein: str) -> None:
+        """
+        Mark a gene feature on the map and capture its CDS + authoritative protein.
+
+        :param feature: the annotated gene feature to select.
+        :param protein: the authoritative protein (the uploaded protein, or ``""``
+            to fall back to the GenBank-translated CDS).
+        :return: None.
+        """
+        from primut.core import plasmid_map
+
+        if self._plasmid is None:
+            return
+        self._selected_gene_feature = feature
+        # The uploaded protein takes priority; otherwise use the translated CDS.
+        table = int(self._app.config_manager.get_config().translation_table)
+        if protein:
+            self._selected_gene_protein = protein
+        else:
+            try:
+                self._selected_gene_protein = plasmid_map.translate_feature(self._plasmid, feature, table=table)
+            except ValueError:
+                self._selected_gene_protein = ""
+        # The gene CDS (DNA) is the feature's bounds on the plasmid.
+        self._gene = plasmid_map.feature_cds(self._plasmid, feature)
+        self._gene_name = feature.name or "gene"
+        # Mark it on the map (a distinct highlight from an inserted gene).
+        self._map.set_selected_gene(feature.start, feature.end, _SELECTED_GENE_COLOR, feature.name or "gene")
+        # Show the located gene in the result area.
+        self._show_gene_result(feature)
+
+    def _show_gene_result(self, feature: PlasmidFeature) -> None:
+        """Render the selected gene's CDS + authoritative protein in the result area."""
+        cds = self._gene
+        protein = self._selected_gene_protein
+        self._gene_result_title.setText(f"Selected gene: {feature.name}  ·  {feature.location}  ·  {len(cds)} bp CDS")
+        self._gene_cds_display.set_content(_wrap(cds, 80) if cds else "(no CDS)")
+        self._gene_protein_label.setText(
+            f"Protein ({len(protein)} aa)" + ("  ·  uploaded protein" if self._selected_gene_protein else "")
+        )
+        self._gene_protein_display.set_content(_wrap(protein, 80) if protein else "(no protein)")
+        self._gene_result_frame.setVisible(True)
 
     # ------------------------------------------------------------------
     # Gene insertion

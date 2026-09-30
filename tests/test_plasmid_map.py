@@ -124,3 +124,90 @@ def test_build_insertion_template_uses_real_flanks() -> None:
     upstream_flank = seq[4:10]  # 6 bp ending at position 10
     downstream_flank = seq[10:16]
     assert template == upstream_flank + gene + downstream_flank
+
+
+def _gene_plasmid() -> pm.Plasmid:
+    """A small circular plasmid with one known CDS whose translation is verifiable."""
+    # CDS = ATG + 8×GAA + TAA = 30 bp → protein M + 8×E + '*' (cds=False keeps the stop).
+    cds = "ATG" + "GAA" * 8 + "TAA"
+    assert len(cds) == 30
+    backbone = "ACGTACGTACGTACGTACGT" * 6  # 120 bp
+    # Splice the CDS into the backbone at 0-based 30 (replacing 30 bp).
+    seq = backbone[:30] + cds + backbone[30 + 30 :]
+    feature = pm.PlasmidFeature(name="gfp", start=30, end=30 + 30, feature_type="CDS", strand=1, location="31..60")
+    return pm.Plasmid(name="P1", sequence=seq, is_circular=True, features=[feature])
+
+
+def test_gene_features_returns_cds_and_gene() -> None:
+    """gene_features returns CDS/gene/mRNA features and excludes others."""
+    p = _gene_plasmid()
+    p.features.append(
+        pm.PlasmidFeature(name="prom", start=5, end=15, feature_type="promoter", strand=1, location="6..15")
+    )
+    genes = pm.gene_features(p)
+    assert [f.name for f in genes] == ["gfp"]  # only the CDS, not the promoter
+
+
+def test_feature_cds_and_translate_feature() -> None:
+    """feature_cds slices the CDS and translate_feature yields the expected protein."""
+    p = _gene_plasmid()
+    feature = p.features[0]
+    cds = pm.feature_cds(p, feature)
+    assert cds == "ATG" + "GAA" * 8 + "TAA"
+    protein = pm.translate_feature(p, feature, table=11)
+    # cds=False keeps the stop codon as '*'.
+    assert protein == "M" + "E" * 8 + "*"
+    assert len(protein) == 10
+
+
+def test_feature_cds_reverse_strand() -> None:
+    """feature_cds is strand-agnostic; translate_feature reverse-complements the minus strand."""
+    p = _gene_plasmid()
+    plus = p.features[0]
+    minus = pm.PlasmidFeature(
+        name="gfp_rc", start=plus.start, end=plus.end, feature_type="CDS", strand=-1, location="rc"
+    )
+    p.features.append(minus)
+    from primut.core.sequence import reverse_complement, translate_dna_to_protein
+
+    # feature_cds returns the same slice regardless of strand (the RC is applied later).
+    assert pm.feature_cds(p, minus) == pm.feature_cds(p, plus)
+    # translate_feature reverse-complements the minus strand before translating.
+    expected = translate_dna_to_protein(reverse_complement(pm.feature_cds(p, plus)), table=11)
+    assert pm.translate_feature(p, minus, table=11) == expected
+
+
+def test_find_gene_in_plasmid_matches_best_feature() -> None:
+    """find_gene_in_plasmid returns the feature whose CDS best matches the protein."""
+    p = _gene_plasmid()
+    # A second, different CDS further along (a different protein).
+    other_cds = "ATG" + "AAA" * 8 + "TAA"  # M + 8×K + stop (different from the first)
+    start = 66
+    p.sequence = p.sequence[:start] + other_cds + p.sequence[start + 30 :]
+    other = pm.PlasmidFeature(name="other", start=start, end=start + 30, feature_type="CDS", strand=1, location="x")
+    p.features.append(other)
+
+    # Query with the first feature's protein → it should be the best match.
+    first_protein = "M" + "E" * 8 + "*"
+    feature, identity = pm.find_gene_in_plasmid(p, first_protein, table=11)
+    assert feature is not None
+    assert feature.name == "gfp"
+    assert identity > 0.9  # near-perfect match
+    # Query with the second feature's protein → that one wins.
+    second_protein = "M" + "K" * 8 + "*"
+    feature2, identity2 = pm.find_gene_in_plasmid(p, second_protein, table=11)
+    assert feature2 is not None
+    assert feature2.name == "other"
+    assert identity2 > 0.9
+
+
+def test_find_gene_in_plasmid_no_genes_returns_none() -> None:
+    """No gene features → (None, 0.0)."""
+    p = pm.Plasmid(name="empty", sequence="ACGTACGT", is_circular=True)
+    assert pm.find_gene_in_plasmid(p, "MKTLP", table=11) == (None, 0.0)
+
+
+def test_find_gene_in_plasmid_empty_protein_returns_none() -> None:
+    """An empty protein → (None, 0.0)."""
+    p = _gene_plasmid()
+    assert pm.find_gene_in_plasmid(p, "", table=11) == (None, 0.0)

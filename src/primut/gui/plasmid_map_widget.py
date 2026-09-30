@@ -69,6 +69,8 @@ class PlasmidMapWidget(QWidget):
         self._show_bases: bool = False  # draw the nucleotide letters + every-10th numbers
         # Result mode: the inserted gene, as (start, end, colour, label) 0-based bounds.
         self._inserted_gene: tuple[int, int, str, str] | None = None
+        # A gene already on the plasmid that the user has selected / "Find gene" located.
+        self._selected_gene: tuple[int, int, str, str] | None = None
         self._set_cursor(False)
         self.setMinimumSize(220, 220)
 
@@ -86,6 +88,7 @@ class PlasmidMapWidget(QWidget):
         self._insertion = None
         self._zoom = 1.0
         self._inserted_gene = None
+        self._selected_gene = None
         self._set_cursor(plasmid is not None and plasmid.length > 0)
         self.update()
 
@@ -145,6 +148,32 @@ class PlasmidMapWidget(QWidget):
     def inserted_gene(self) -> tuple[int, int, str, str] | None:
         """Return the inserted-gene arc bounds (start, end, color, label) or ``None``."""
         return self._inserted_gene
+
+    def set_selected_gene(self, start: int, end: int, color: str, label: str) -> None:
+        """
+        Mark the selected gene (a gene already on the plasmid) as a highlighted arc.
+
+        Distinct from :meth:`set_inserted_gene` (which marks a gene spliced *into*
+        the plasmid): this highlights a gene feature that is part of the plasmid,
+        e.g. the gene of interest the user has selected or that "Find gene" located.
+
+        :param start: the 0-based start of the gene on the plasmid.
+        :param end: the 0-based (exclusive) end of the gene.
+        :param color: the arc colour (a hex string).
+        :param label: the gene label drawn next to the arc.
+        """
+        self._selected_gene = (start, end, color, label)
+        self.update()
+
+    def clear_selected_gene(self) -> None:
+        """Clear the selected-gene highlight arc."""
+        if self._selected_gene is not None:
+            self._selected_gene = None
+            self.update()
+
+    def selected_gene(self) -> tuple[int, int, str, str] | None:
+        """Return the selected-gene arc bounds (start, end, color, label) or ``None``."""
+        return self._selected_gene
 
     def _set_cursor(self, enabled: bool) -> None:
         """Pointing-hand cursor when a map is loaded and clickable."""
@@ -261,6 +290,8 @@ class PlasmidMapWidget(QWidget):
         radius = base_radius * self._zoom
         self._paint_backbone(painter, cx, cy, radius)
         self._paint_features(painter, cx, cy, radius)
+        if self._selected_gene is not None:
+            self._paint_selected_gene(painter, cx, cy, radius)
         if self._inserted_gene is not None:
             self._paint_inserted_gene(painter, cx, cy, radius)
         if self._show_bases:
@@ -413,6 +444,45 @@ class PlasmidMapWidget(QWidget):
         painter.setPen(QColor(color))
         painter.drawText(
             int(label_point.x() - 50), int(label_point.y() - 8), 100, 16, Qt.AlignmentFlag.AlignCenter, label
+        )
+
+    def _paint_selected_gene(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
+        """Draw the selected gene (a feature already on the plasmid) as a bold arc."""
+        if self._plasmid is None or self._selected_gene is None:
+            return
+        start, end, color, label = self._selected_gene
+        length = self._plasmid.length
+        if length == 0 or end <= start:
+            return
+        # Drawn just outside the feature arcs (radius*0.82) so it stands out.
+        gene_radius = radius * 0.60
+        start_angle = -_position_to_angle_deg(start, length)
+        end_angle = -_position_to_angle_deg(end, length)
+        span = end_angle - start_angle
+        if span < 0:
+            span += 360
+        # A thick, saturated arc + a dashed outline so it reads as "selected".
+        painter.setPen(QPen(QColor(color), max(8.0, radius * 0.09)))
+        painter.drawArc(
+            int(cx - gene_radius),
+            int(cy - gene_radius),
+            int(2 * gene_radius),
+            int(2 * gene_radius),
+            int(start_angle * 16),
+            int(-span * 16),
+        )
+        mid_angle = _position_to_angle_deg((start + end) / 2, length)
+        label_point = _angle_to_point(cx, cy, gene_radius * 1.24, mid_angle)
+        from primut.gui.theme import scale_factor
+
+        font = QFont()
+        font.setPointSize(max(8, round(9 * scale_factor())))
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor(color))
+        text = f"◉ {label}"
+        painter.drawText(
+            int(label_point.x() - 50), int(label_point.y() - 8), 100, 16, Qt.AlignmentFlag.AlignCenter, text
         )
 
     def _paint_origin_tick(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
