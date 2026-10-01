@@ -33,7 +33,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 if TYPE_CHECKING:
@@ -473,13 +473,20 @@ class AlignmentView(QWidget):
             x = self._label_width + cursor * self._col_width
             painter.fillRect(QRect(x, top, (ncols - cursor) * self._col_width, height), fade)
 
-        # Highlight: an accent ring around each selected column + a header chip.
+        # Highlight: an accent ring around each selected column + a header chip
+        # that carries the 1-based position number of that column.
         s = scale_factor()
         ring = QPen(QColor(accent), max(1.5, 1.5 * s))
         chip = QColor(accent)
         chip.setAlpha(210)
         ring_radius = max(2.0, 3.5 * s)
         chip_radius = max(2.0, 2.5 * s)
+        chip_font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        chip_font.setPixelSize(max(7, round(9 * s)))
+        chip_font.setWeight(QFont.Weight.Bold)
+        # A readable text colour for the number on the accent chip: white unless
+        # the accent is already light, in which case dark.
+        chip_text = QColor("#1e293b") if QColor(accent).lightness() > 150 else QColor("#ffffff")
         for col in selected:
             x = self._label_width + col * self._col_width
             painter.setPen(ring)
@@ -487,9 +494,18 @@ class AlignmentView(QWidget):
             painter.drawRoundedRect(QRectF(x + 1, top + 1, self._col_width - 2, height - 2), ring_radius, ring_radius)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(chip)
-            painter.drawRoundedRect(
-                QRectF(x + 2, 2, self._col_width - 4, self._header_height - 5), chip_radius, chip_radius
-            )
+            chip_rect = QRectF(x + 2, 2, self._col_width - 4, self._header_height - 5)
+            painter.drawRoundedRect(chip_rect, chip_radius, chip_radius)
+            # The position number on the chip, drawn only when it fits.
+            number = str(col + 1)
+            painter.setFont(chip_font)
+            if QFontMetrics(chip_font).boundingRect(number).width() <= chip_rect.width() - 2:
+                painter.setPen(chip_text)
+                painter.drawText(
+                    QRect(chip_rect.toRect()),
+                    Qt.AlignmentFlag.AlignCenter,
+                    number,
+                )
 
     def deviceChangeEvent(self, event: Any) -> None:
         """Invalidate the cache when the device-pixel-ratio changes (HiDPI)."""

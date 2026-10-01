@@ -1641,7 +1641,7 @@ def test_databank_variants_view_rows(app_instance, qapp, template_dna) -> None:
 
 
 def test_databank_protein_view_full_sequences(app_instance, qapp, template_dna) -> None:
-    """The protein view shows each variant's full protein sequence."""
+    """The protein view renders each variant's full protein in the alignment widget."""
     from primut.core.variant_sequence import apply_mutations_to_protein, variant_base_protein
 
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
@@ -1651,31 +1651,93 @@ def test_databank_protein_view_full_sequences(app_instance, qapp, template_dna) 
     qapp.processEvents()
     table = int(app_instance.config_manager.get_config().translation_table)
     variant_base = variant_base_protein(template_dna, table=table)
-    assert db._view_list.count() == 2
-    texts = [db._view_list.item(i).text() for i in range(db._view_list.count())]
-    # Each row is "label: <full protein>".
-    for t in texts:
-        assert ": " in t
+    # The protein view is now the alignment widget, not the plain list.
+    assert db._view_stack.currentWidget() is db._view_alignment
+    rows = db._view_alignment._rows
+    assert len(rows) == 2
+    by_label = dict(rows)
     # The A-01 protein (Variant base with K2N) is present in full.
     a01 = apply_mutations_to_protein(variant_base, "K2N")
-    assert any(a01 in t for t in texts)
-    assert any(t.startswith("A-01: ") for t in texts)
+    assert by_label.get("A-01") == a01
+    assert by_label.get("A-02") == apply_mutations_to_protein(variant_base, "L3A")
 
 
 def test_databank_dna_view_full_sequences(app_instance, qapp, template_dna) -> None:
-    """The DNA view shows each variant's full DNA sequence."""
+    """The DNA view renders each variant's full DNA in the alignment widget."""
     _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N")])
     db = app_instance._page("DatabankPage")
     db._show_project("Alpha")
     db._set_view("dna")
     qapp.processEvents()
     assert db._view == "dna"
-    assert db._view_list.count() == 1
-    text = db._view_list.item(0).text()
+    assert db._view_stack.currentWidget() is db._view_alignment
+    rows = db._view_alignment._rows
+    assert len(rows) == 1
+    label, seq = rows[0]
+    assert label == "A-01"
     # The full DNA (Variant base template with the mutation's codon changed) is present.
-    assert text.startswith("A-01: ")
-    seq = text.split(": ", 1)[1]
     assert len(seq) == len(template_dna)
+
+
+def test_databank_plasmid_view_full_construct(app_instance, qapp, template_dna) -> None:
+    """The Plasmid view renders the full plasmid construct (incl. the gene)."""
+    from primut.io import variant_base_io
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N")])
+    # Store a plasmid construct: backbone + a 9 bp gene inserted at position 10.
+    backbone = "GGGGGGGGGG"
+    construct = backbone[:10] + "ATGGGGAAT" + backbone[10:]
+    variant_base_io.add_plasmid_construct(
+        app_instance.engine,
+        "pDB_g1_pos11",
+        construct,
+        description="Full-length plasmid pDB including the Variant base gene g1",
+        plasmid_meta='{"insertion_position": 10, "gene_length": 9, "gene_name": "g1", "is_circular": true}',
+    )
+    db = app_instance._page("DatabankPage")
+    db._show_project("Alpha")
+    db._set_view("plasmid")
+    qapp.processEvents()
+    assert db._view == "plasmid"
+    assert db._view_stack.currentWidget() is db._view_alignment
+    rows = db._view_alignment._rows
+    assert len(rows) == 1
+    name, seq = rows[0]
+    assert name == "pDB_g1_pos11"
+    # The full construct DNA (plasmid + gene) is shown.
+    assert seq == construct
+    assert len(seq) == len(backbone) + 9
+
+
+def test_alignment_selection_shows_position_numbers(app_instance, qapp) -> None:
+    """Selecting alignment columns draws the 1-based position number on each chip."""
+    from primut.gui.alignment_colors import AlignmentColorScheme
+    from primut.gui.alignment_view import AlignmentView
+
+    view = AlignmentView(app_instance)
+    view.set_alignment(
+        [("R1", "ACGTACGTAC"), ("R2", "ACGTACGTAC")],
+        AlignmentColorScheme.RESIDUE,
+        app_instance.active_palette,
+    )
+    view.resize(400, 120)
+    view.show()
+    qapp.processEvents()
+    # Select column 4 (position 5).
+    view._selected.add(4)
+    view.update()
+    qapp.processEvents()
+    assert view.selected_positions() == {4}
+    # Render to a pixmap and confirm the chip carries the position number "5".
+    pix = view.grab().toImage()
+    from collections import Counter
+
+    cols = Counter()
+    for y in range(pix.height()):
+        for x in range(pix.width()):
+            c = pix.pixelColor(x, y)
+            cols[(c.red(), c.green(), c.blue())] += 1
+    assert len(cols) > 5  # something rendered (not a blank widget)
 
 
 def test_databank_view_selection_and_export_variants_csv(

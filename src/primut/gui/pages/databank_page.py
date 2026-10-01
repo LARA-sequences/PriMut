@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -106,14 +107,19 @@ class DatabankPage(ScrollableFrame):
         nav_layout.addWidget(self._clear_button)
         layout.addWidget(nav)
 
-        # View selector: Variants / Protein / DNA (mutually exclusive) + Export.
+        # View selector: Variants / Protein / DNA / Plasmid (mutually exclusive) + Export.
         view_row = QWidget()
         self._view_row_widget = view_row
         view_row_layout = QHBoxLayout(view_row)
         view_row_layout.setContentsMargins(0, 4, 0, 4)
         view_row_layout.setSpacing(6)
         view_row_layout.addWidget(QLabel("View:"))
-        for text, key in (("Variants", "variants"), ("Protein", "protein"), ("DNA", "dna")):
+        for text, key in (
+            ("Variants", "variants"),
+            ("Protein", "protein"),
+            ("DNA", "dna"),
+            ("Plasmid", "plasmid"),
+        ):
             button = QPushButton(text)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setCheckable(True)
@@ -123,20 +129,30 @@ class DatabankPage(ScrollableFrame):
             view_row_layout.addWidget(button)
         self._export_button = QPushButton("Export")
         self._export_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._export_button.setToolTip("Export the selected rows as CSV (Variants view) or FASTA (Protein / DNA view).")
+        self._export_button.setToolTip(
+            "Export the selected rows as CSV (Variants view) or FASTA (Protein / DNA / Plasmid view)."
+        )
         self._export_button.clicked.connect(self._export_view)
         view_row_layout.addWidget(self._export_button)
         view_row_layout.addStretch(1)
         layout.addWidget(view_row)
 
-        # The selectable view list (variants / protein / dna rows). Shift-click multi-selects.
+        # The view body: a stack that shows either the selectable Variants list or
+        # the sequence alignment (for the Protein / DNA / Plasmid views). Both live
+        # in the same (2-D) scroll area, so long sequences scroll horizontally.
+        self._view_stack = QStackedWidget()
         self._view_list = QListWidget()
         self._view_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self._view_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._view_list.setStyleSheet("font-family: monospace;")
+        self._view_stack.addWidget(self._view_list)
+        self._view_alignment = AlignmentView()
+        self._view_alignment.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._view_stack.addWidget(self._view_alignment)
         view_scroll = QScrollArea()
-        view_scroll.setWidget(self._view_list)
+        view_scroll.setWidget(self._view_stack)
         view_scroll.setWidgetResizable(True)
+        view_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         view_scroll.setFixedHeight(round(360 * scale_factor()))
         self._view_list_frame = view_scroll
         layout.addWidget(view_scroll)
@@ -291,15 +307,29 @@ class DatabankPage(ScrollableFrame):
         """
         Switch the active selectable view.
 
-        :param key: one of ``"variants"``, ``"protein"``, ``"dna"``.
+        :param key: one of ``"variants"``, ``"protein"``, ``"dna"``, ``"plasmid"``.
         :return: None.
         """
-        if key not in ("variants", "protein", "dna"):
+        if key not in ("variants", "protein", "dna", "plasmid"):
             return
         self._view = key
-        for k in ("variants", "protein", "dna"):
+        for k in ("variants", "protein", "dna", "plasmid"):
             getattr(self, f"_view_btn_{k}").setChecked(k == key)
         self._refresh_view()
+
+    def _plasmid_rows(self) -> list[tuple[str, str]]:
+        """
+        Build ``(construct_name, full_dna)`` rows for the Plasmid view.
+
+        Each saved plasmid construct (role = plasmid) is the full construct DNA
+        (plasmid backbone with the gene inserted), so the view shows the whole
+        plasmid including the gene.
+
+        :return: the plasmid rows, or ``[]`` when no construct is saved.
+        """
+        from primut.io import variant_base_io
+
+        return [(seq.name, seq.dna or "") for seq in variant_base_io.list_plasmid_constructs(self._app.engine)]
 
     def _view_data(self) -> list[tuple[str, str]]:
         """
@@ -307,11 +337,14 @@ class DatabankPage(ScrollableFrame):
 
         - Variants: each row is the variant label + its comma-separated mutations.
         - Protein / DNA: each row is the label + the variant's full sequence.
+        - Plasmid: each row is the construct name + the full construct DNA.
 
         :return: the rows for the active view.
         """
         if self._current_project is None:
             return []
+        if self._view == "plasmid":
+            return [(name, f"{name}: {dna}") for name, dna in self._plasmid_rows() if dna]
         variants = self._project_variants()
         if self._view == "variants":
             return [(v.label, f"{v.label}, {v.mutations or '(none)'}") for v in variants]
@@ -323,25 +356,46 @@ class DatabankPage(ScrollableFrame):
         return [(label, f"{label}: {by_label.get(label, '')}") for label in order if by_label.get(label)]
 
     def _refresh_view(self) -> None:
-        """Rebuild the active view's selectable list (shift-click multi-select)."""
+        """
+        Rebuild the active view.
+
+        The Variants view is a selectable list (shift-click multi-select); the
+        Protein / DNA / Plasmid views are rendered in the sequence alignment
+        widget (which supports column selection, now labelled with the position
+        number of each selected column).
+        """
         rows = self._view_data()
         self._view_rows = rows
         self._view_sequences = {}
         if self._current_project is None:
             self._view_list.clear()
             self._export_button.setEnabled(False)
+            self._view_stack.setCurrentWidget(self._view_list)
             return
         # The full sequence per label (for export) — the display text is "label: seq".
         for label, display in rows:
             seq = display.split(": ", 1)[1] if ": " in display else ""
             self._view_sequences[label] = seq
-        self._view_list.blockSignals(True)
-        self._view_list.clear()
-        for label, display in rows:
-            item = QListWidgetItem(display)
-            item.setData(Qt.ItemDataRole.UserRole, label)
-            self._view_list.addItem(item)
-        self._view_list.blockSignals(False)
+        if self._view == "variants":
+            self._view_stack.setCurrentWidget(self._view_list)
+            self._view_list.blockSignals(True)
+            self._view_list.clear()
+            for label, display in rows:
+                item = QListWidgetItem(display)
+                item.setData(Qt.ItemDataRole.UserRole, label)
+                self._view_list.addItem(item)
+            self._view_list.blockSignals(False)
+        else:
+            # Protein / DNA / Plasmid: render the raw (label, sequence) rows in the
+            # alignment widget (the display rows carry a "label: " prefix for the
+            # list, which the alignment does not want).
+            self._view_stack.setCurrentWidget(self._view_alignment)
+            raw_rows = [(label, self._view_sequences.get(label, "")) for label, _ in rows]
+            self._view_alignment.set_alignment(
+                raw_rows,
+                self._current_alignment_scheme(),
+                self._app.active_palette,
+            )
         self._export_button.setEnabled(bool(rows))
 
     def _selected_view_labels(self) -> list[str]:
