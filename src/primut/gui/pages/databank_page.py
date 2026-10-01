@@ -157,15 +157,23 @@ class DatabankPage(ScrollableFrame):
         self._view_list_frame = view_scroll
         layout.addWidget(view_scroll)
 
-        # Project selection table (shown when no project is selected).
+        # Project selection table (shown when no project is selected). The table is
+        # kept compact and centred (vertically and horizontally) rather than
+        # stretched across the whole page, so the choices read as a focused card.
         self._list_frame = QFrame()
         self._list_layout = QVBoxLayout(self._list_frame)
-        self._list_layout.setContentsMargins(0, 0, 0, 0)
-        self._list_layout.setSpacing(4)
+        self._list_layout.setContentsMargins(24, 18, 24, 18)
+        self._list_layout.setSpacing(10)
+        self._list_layout.addStretch(1)  # vertical centre: push content toward the middle
         self._list_hint = QLabel("")
         self._list_hint.setStyleSheet(f"color: {palette.fg_secondary};")
         self._list_hint.setWordWrap(True)
+        self._list_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._list_layout.addWidget(self._list_hint)
+        # A horizontal wrapper that centres the table and caps its width.
+        table_wrap = QWidget()
+        table_wrap_layout = QHBoxLayout(table_wrap)
+        table_wrap_layout.setContentsMargins(0, 0, 0, 0)
         self._project_table = QTableWidget(0, 5)
         self._project_table.setHorizontalHeaderLabels(["Project", "Variants", "Mutations", "Source", "Updated"])
         self._project_table.verticalHeader().setVisible(False)
@@ -175,10 +183,18 @@ class DatabankPage(ScrollableFrame):
         self._project_table.setShowGrid(False)
         self._project_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._project_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self._project_table.horizontalHeader().setStretchLastSection(True)
+        # Compact: no full-width stretch, and a max width so it stays a centred card.
+        self._project_table.horizontalHeader().setStretchLastSection(False)
+        self._project_table.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self._project_table.setMaximumWidth(round(820 * scale_factor()))
+        self._project_table.setMaximumHeight(round(520 * scale_factor()))
         self._project_table.itemDoubleClicked.connect(self._on_project_row_double_clicked)
         self._project_table.itemClicked.connect(self._on_project_row_clicked)
-        self._list_layout.addWidget(self._project_table, 1)
+        table_wrap_layout.addStretch(1)
+        table_wrap_layout.addWidget(self._project_table)
+        table_wrap_layout.addStretch(1)
+        self._list_layout.addWidget(table_wrap, 0, Qt.AlignmentFlag.AlignHCenter)
+        self._list_layout.addStretch(1)  # vertical centre: balance the top stretch
         layout.addWidget(self._list_frame, 1)
 
         # Project detail: alignment + variant management (shown when selected).
