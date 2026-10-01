@@ -28,6 +28,19 @@ if not _PRIMER3_OK:  # pragma: no cover - only when primer3 is broken/missing
         "         To fix: uv pip install --force-reinstall primer3-py"
     )
 
+#: Salt concentrations (mM) used for melting-temperature calculations, matching
+#: the standard PCR / mutagenesis reaction buffer. They are passed to
+#: :func:`primer3.calc_tm` explicitly so the Tm does not depend on primer3's
+#: (version-dependent) defaults:
+#:   - 50.0 mM monovalent cations (K⁺/Na⁺),
+#:   - 1.5 mM divalent cations (Mg²⁺),
+#:   - 0.6 mM dNTP,
+#:   - 50 nM primer/DNA.
+TM_MONOVALENT_CONC = 50.0
+TM_DIVALENT_CONC = 1.5
+TM_DNTP_CONC = 0.6
+TM_DNA_CONC = 50.0
+
 #: One-letter amino-acid codes (standard, 20 canonical + stop + unknown).
 AMINO_ACIDS: tuple[str, ...] = (
     "A",
@@ -107,8 +120,12 @@ def calculate_tm(sequence: str) -> float:
     """
     Calculate the melting temperature of a primer sequence.
 
-    Delegates to ``primer3.calc_tm``. Returns ``0.0`` when primer3 is not
-    available or the sequence is empty.
+    Delegates to ``primer3.calc_tm`` using the explicit PCR-buffer salt
+    concentrations in :data:`TM_MONOVALENT_CONC`, :data:`TM_DIVALENT_CONC`,
+    :data:`TM_DNTP_CONC`, and :data:`TM_DNA_CONC` (50 mM monovalent, 1.5 mM Mg²⁺,
+    0.6 mM dNTP, 50 nM DNA) rather than relying on primer3's defaults, which vary
+    between versions. Returns ``0.0`` when primer3 is not available or the
+    sequence is empty.
 
     :param sequence: the primer/nucleotide sequence.
     :return: Tm in °C, rounded to 2 decimals, or ``0.0``.
@@ -119,7 +136,16 @@ def calculate_tm(sequence: str) -> float:
     if not seq:
         return 0.0
     try:
-        return round(_primer3.calc_tm(seq), 2)
+        return round(
+            _primer3.calc_tm(
+                seq,
+                mv_conc=TM_MONOVALENT_CONC,
+                dv_conc=TM_DIVALENT_CONC,
+                dntp_conc=TM_DNTP_CONC,
+                dna_conc=TM_DNA_CONC,
+            ),
+            2,
+        )
     except Exception:
         return 0.0
 

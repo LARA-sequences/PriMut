@@ -138,7 +138,7 @@ src/primut/
 | `translate_dna_to_protein(dna: str) -> str` | | `biopython` | `str(Seq(dna).translate(table=11))` — stops at first stop codon. |
 | `gc_content(seq: str) -> float` | | `biopython` | `Seq(seq).GC_content() * 100`, 1 decimal. |
 | `check_gc_content(seq: str) -> tuple[float, str, str]` | | (pure) | Returns `(gc, status, warning)`. Status: `"optimal"` (40–60 %), `"acceptable"` (60–70 %), `"warning"` otherwise. |
-| `calculate_tm(seq: str) -> float` | | `primer3-py` | `primer3.calc_tm(seq)`, returns `0.0` if primer3 broken or seq empty. |
+| `calculate_tm(seq: str) -> float` | | `primer3-py` | `primer3.calc_tm(seq, mv_conc=50, dv_conc=1.5, dntp_conc=0.6, dna_conc=50)` — explicit PCR-buffer salt concentrations (the `TM_*` constants) so the Tm does not depend on primer3's version-specific defaults; returns `0.0` if primer3 broken or seq empty. |
 | `primer3_available() -> bool` | | `primer3-py` | Module-level flag, checked once at import. |
 | `aa_to_codons() -> dict[str, list[str]]` | | `biopython` | Reverse codon table built from `Bio.Data.IUPACData.unambiguous_dna_by_letter` or derived from `GENETIC_CODE`. |
 | `get_three_letter_code(aa: str) -> str` | | (pure) | 1-letter → 3-letter (small lookup table). |

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from primut.core.sequence import (
     GENETIC_CODE,
+    TM_DIVALENT_CONC,
+    TM_DNA_CONC,
+    TM_DNTP_CONC,
+    TM_MONOVALENT_CONC,
     aa_to_codons,
     best_codon,
     calculate_gc_content,
@@ -84,6 +88,24 @@ class TestTm:
 
     def test_primer3_available(self) -> None:
         assert isinstance(primer3_available(), bool)
+
+    def test_uses_explicit_pcr_buffer_salt(self, monkeypatch) -> None:
+        """calculate_tm passes the PCR-buffer salt concentrations to primer3."""
+        import primut.core.sequence as seq_mod
+
+        captured: dict = {}
+
+        def fake_calc_tm(seq, *args, **kwargs):
+            captured.update(kwargs)
+            return 60.0
+
+        monkeypatch.setattr(seq_mod._primer3, "calc_tm", fake_calc_tm)
+        seq_mod.calculate_tm("ATGCATGCATGCATGCATGCATGC")
+        assert captured["mv_conc"] == TM_MONOVALENT_CONC
+        assert captured["dv_conc"] == TM_DIVALENT_CONC
+        assert captured["dntp_conc"] == TM_DNTP_CONC
+        assert captured["dna_conc"] == TM_DNA_CONC
+        assert (TM_MONOVALENT_CONC, TM_DIVALENT_CONC, TM_DNTP_CONC, TM_DNA_CONC) == (50.0, 1.5, 0.6, 50.0)
 
 
 class TestCodons:
