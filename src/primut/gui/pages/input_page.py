@@ -130,11 +130,21 @@ class InputPage(ScrollableFrame):
         # base is set and the post-base panel is shown.
         layout.addWidget(self._base_pages, 1)
 
-        # Post-base panel: everything below the variant-base pages (base status, sequence
-        # view, target mutations, parameters, saved workflows, and actions). While a
-        # variant-base route is being processed this panel is hidden so the route gets a
-        # dedicated view; once the route sets the base it is shown again (the New Project
-        # view). Toggled by _on_base_path_button / _set_base_status.
+        # Sequence view: the graphical mutation widget (coloured, clickable residue boxes).
+        # It lives in the main layout (not the post-base panel) so it stays visible while
+        # a route is being processed — a sequence is loaded as part of setting the base.
+        # Hidden until a sequence is loaded / fetched, then shown automatically.
+        self._sequence_view = SequenceView()
+        self._sequence_view.set_scheme(str(self._app.config_manager.get_config().residue_color_scheme))
+        self._sequence_view.mutation_selected.connect(self._on_mutation_selected)
+        self._sequence_view.hide()
+        layout.addWidget(self._sequence_view)
+
+        # Post-base panel: everything below the variant-base pages except the sequence
+        # view (base status, target mutations, parameters, saved workflows, and actions).
+        # While a variant-base route is being processed this panel is hidden so the route
+        # gets a dedicated view; once the route sets the base it is shown again (the New
+        # Project view). Toggled by _on_base_path_button / _set_base_status.
         self._post_base_panel = QWidget()
         post_base_layout = QVBoxLayout(self._post_base_panel)
         post_base_layout.setContentsMargins(0, 0, 0, 0)
@@ -149,14 +159,6 @@ class InputPage(ScrollableFrame):
         # Refresh the saved-sequence list (Path II) and the Variant base-dependent gating.
         self._refresh_db_sequences()
         self._update_base_tab_state()
-
-        # Sequence view: coloured, clickable boxes. Hidden until a sequence is
-        # loaded / fetched, then shown automatically.
-        self._sequence_view = SequenceView()
-        self._sequence_view.set_scheme(str(self._app.config_manager.get_config().residue_color_scheme))
-        self._sequence_view.mutation_selected.connect(self._on_mutation_selected)
-        self._sequence_view.hide()
-        post_base_layout.addWidget(self._sequence_view)
 
         # Mutations: one variant per line, comma-separated within a variant.
         mut_header = QWidget()

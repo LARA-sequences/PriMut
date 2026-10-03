@@ -566,6 +566,23 @@ def test_input_page_route_dedicated_view(app_instance, qapp) -> None:
     assert not page._post_base_panel.isHidden()
 
 
+def test_input_page_sequence_view_visible_during_route(app_instance, qapp) -> None:
+    """The graphical sequence/mutation view stays visible while a route is being processed."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # Select a route (the post-base panel is hidden, but the sequence view is not part of it).
+    page._on_base_path_button(0)
+    qapp.processEvents()
+    assert page._post_base_panel.isHidden()
+    # Loading a sequence (as part of setting the base) shows the graphical mutation view
+    # (its own hidden flag is cleared, even though the post-base panel is hidden).
+    page._show_sequence_view("MAEGEKT", is_protein=True)
+    qapp.processEvents()
+    assert not page._sequence_view.isHidden()
+
+
 def test_input_page_paths_i_ii_mutually_exclusive(app_instance, qapp) -> None:
     """Setting the base via one path records it; the other path's action is independent."""
     from primut.gui.pages.input_page import InputPage
