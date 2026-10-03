@@ -1696,6 +1696,51 @@ def test_databank_lists_projects(app_instance, qapp, template_dna) -> None:
     assert db._detail_frame.isHidden()
 
 
+def test_databank_project_list_is_reactive(app_instance, qapp, template_dna) -> None:
+    """The project list fills the page (reactive), not a tiny centred card."""
+    from PySide6.QtWidgets import QSizePolicy
+
+    from primut.gui.pages.databank_page import DatabankPage
+
+    db = app_instance._page("DatabankPage")
+    assert isinstance(db, DatabankPage)
+    table = db._project_table
+    # Expanding in both axes, with no small width/height cap (reactive to the window).
+    assert table.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Expanding
+    assert table.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Expanding
+    assert table.maximumWidth() > 5000  # the default is 16777215; a card cap would be ~800
+    # Empty state: the table is hidden and the empty-state hint fills the space.
+    db._refresh_projects()
+    qapp.processEvents()
+    assert table.isHidden()
+    assert not db._list_hint.isHidden()
+    # Populated state: the table is shown and the hint is hidden.
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N")])
+    db._refresh_projects()
+    qapp.processEvents()
+    assert not table.isHidden()
+    assert db._list_hint.isHidden()
+
+
+def test_databank_detail_view_layout_expands(app_instance, qapp, template_dna) -> None:
+    """The detail view's areas share the page space (reactive, not a tiny sliver)."""
+    from primut.gui.pages.databank_page import DatabankPage
+
+    _seed_project_variants(app_instance, template_dna, "Alpha", [("A-01", "K2N"), ("A-02", "L3A")])
+    db = app_instance._page("DatabankPage")
+    assert isinstance(db, DatabankPage)
+    db._show_project("Alpha")
+    qapp.processEvents()
+    # The three large areas carry minimums so they can share the available space.
+    assert db._variant_list_frame.minimumHeight() > 0
+    assert db._alignment_scroll.minimumHeight() > 0
+    assert db._view_list_frame.minimumHeight() > 0
+    # At a typical window size the variant list is a reasonable height, not a sliver.
+    app_instance.resize(1280, 900)
+    qapp.processEvents()
+    assert db._variant_list_frame.height() > 80
+
+
 def test_databank_project_table_columns_and_open(app_instance, qapp, template_dna) -> None:
     """The project table shows source + updated columns; a row click opens the project."""
     from primut.io import databank_io

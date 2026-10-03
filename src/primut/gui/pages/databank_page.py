@@ -153,27 +153,24 @@ class DatabankPage(ScrollableFrame):
         view_scroll.setWidget(self._view_stack)
         view_scroll.setWidgetResizable(True)
         view_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        view_scroll.setFixedHeight(round(360 * scale_factor()))
+        view_scroll.setMinimumHeight(round(140 * scale_factor()))
         self._view_list_frame = view_scroll
-        layout.addWidget(view_scroll)
+        layout.addWidget(view_scroll, 1)
 
-        # Project selection table (shown when no project is selected). The table is
-        # kept compact and centred (vertically and horizontally) rather than
-        # stretched across the whole page, so the choices read as a focused card.
+        # Project selection table (shown when no project is selected). It fills the
+        # available space and is reactive to the window size: a full-width, full-height
+        # table, like a project browser. When there are no projects yet, the table is
+        # hidden and the empty-state hint fills the space, centred.
         self._list_frame = QFrame()
         self._list_layout = QVBoxLayout(self._list_frame)
-        self._list_layout.setContentsMargins(24, 18, 24, 18)
-        self._list_layout.setSpacing(10)
-        self._list_layout.addStretch(1)  # vertical centre: push content toward the middle
+        self._list_layout.setContentsMargins(8, 8, 8, 8)
+        self._list_layout.setSpacing(8)
         self._list_hint = QLabel("")
         self._list_hint.setStyleSheet(f"color: {palette.fg_secondary};")
         self._list_hint.setWordWrap(True)
         self._list_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._list_hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._list_layout.addWidget(self._list_hint)
-        # A horizontal wrapper that centres the table and caps its width.
-        table_wrap = QWidget()
-        table_wrap_layout = QHBoxLayout(table_wrap)
-        table_wrap_layout.setContentsMargins(0, 0, 0, 0)
         self._project_table = QTableWidget(0, 5)
         self._project_table.setHorizontalHeaderLabels(["Project", "Variants", "Mutations", "Source", "Updated"])
         self._project_table.verticalHeader().setVisible(False)
@@ -183,18 +180,13 @@ class DatabankPage(ScrollableFrame):
         self._project_table.setShowGrid(False)
         self._project_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._project_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        # Compact: no full-width stretch, and a max width so it stays a centred card.
+        # Fill the width: keep the data columns compact and let the last one stretch.
         self._project_table.horizontalHeader().setStretchLastSection(False)
-        self._project_table.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        self._project_table.setMaximumWidth(round(820 * scale_factor()))
-        self._project_table.setMaximumHeight(round(520 * scale_factor()))
+        self._project_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self._project_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._project_table.itemDoubleClicked.connect(self._on_project_row_double_clicked)
         self._project_table.itemClicked.connect(self._on_project_row_clicked)
-        table_wrap_layout.addStretch(1)
-        table_wrap_layout.addWidget(self._project_table)
-        table_wrap_layout.addStretch(1)
-        self._list_layout.addWidget(table_wrap, 0, Qt.AlignmentFlag.AlignHCenter)
-        self._list_layout.addStretch(1)  # vertical centre: balance the top stretch
+        self._list_layout.addWidget(self._project_table, 1)
         layout.addWidget(self._list_frame, 1)
 
         # Project detail: alignment + variant management (shown when selected).
@@ -210,8 +202,8 @@ class DatabankPage(ScrollableFrame):
         self._alignment_scroll.setWidgetResizable(True)
         from primut.gui.theme import scale_factor
 
-        self._alignment_scroll.setFixedHeight(round(420 * scale_factor()))
-        detail_layout.addWidget(self._alignment_scroll)
+        self._alignment_scroll.setMinimumHeight(round(100 * scale_factor()))
+        detail_layout.addWidget(self._alignment_scroll, 1)
 
         # Variant management for the selected project.
         search = QWidget()
@@ -254,9 +246,10 @@ class DatabankPage(ScrollableFrame):
         self._variant_list_layout = QVBoxLayout(self._variant_list_frame)
         self._variant_list_layout.setContentsMargins(0, 0, 0, 0)
         self._variant_list_layout.setSpacing(2)
-        detail_layout.addWidget(self._variant_list_frame)
+        self._variant_list_frame.setMinimumHeight(round(80 * scale_factor()))
+        detail_layout.addWidget(self._variant_list_frame, 1)
 
-        layout.addWidget(self._detail_frame)
+        layout.addWidget(self._detail_frame, 2)
 
     # ------------------------------------------------------------------
     # Views
@@ -567,10 +560,14 @@ class DatabankPage(ScrollableFrame):
                     font.setBold(True)
                     item.setFont(font)
                 self._project_table.setItem(row, col, item)
-        self._list_hint.setText(
-            ""
-        ) if summaries else "No projects yet. Run a workflow on the New Project page to create one."
-        self._list_hint.setVisible(not summaries)
+        if summaries:
+            self._list_hint.setText("")
+            self._list_hint.setVisible(False)
+            self._project_table.setVisible(True)
+        else:
+            self._list_hint.setText("No projects yet. Run a workflow on the New Project page to create one.")
+            self._list_hint.setVisible(True)
+            self._project_table.setVisible(False)
         self.update()
 
     def _format_updated(self, updated: object) -> str:
