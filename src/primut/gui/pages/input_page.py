@@ -99,7 +99,7 @@ class InputPage(ScrollableFrame):
         # ------------------------------------------------------------------
         self._base_tabs = QTabWidget()
         self._base_tabs.addTab(self._build_path_i_tab(palette, s), "1 · Plasmid + gene")
-        self._base_tabs.addTab(self._build_path_ii_tab(palette, s), "2 · Variant base + empty plasmid")
+        self._base_tabs.addTab(self._build_path_ii_tab(palette, s), "2 · From Database")
         self._base_tabs.addTab(self._build_path_iii_tab(palette, s), "3 · Mutation extractor")
         layout.addWidget(self._base_tabs)
 
@@ -227,11 +227,11 @@ class InputPage(ScrollableFrame):
 
     def showEvent(self, event: Any) -> None:
         """
-        Refresh Path II's gating whenever the page is shown.
+        Capture a plasmid insertion point chosen on the Plasmid page when the page is shown.
 
-        If the user went to the full Plasmid page to set the Variant base insertion point
-        and then returned here, the position is captured from the Plasmid page's
-        map and the "Insert Variant base" button is enabled automatically.
+        If the user uploaded a plasmid (Path I) and went to the full Plasmid page to set
+        an insertion point, returning here captures that position from the Plasmid page's
+        map so the workflow can design the first/last primers against the plasmid flanks.
 
         :param event: the Qt show event.
         :return: None.
@@ -372,12 +372,18 @@ class InputPage(ScrollableFrame):
 
     def _build_path_ii_tab(self, palette: Any, s: float) -> QWidget:
         """
-        Build Path II: separate Variant base sequence/FASTA input + upload of an empty plasmid.
+        Build Path II ("From Database"): pick a variant base already stored in the database.
 
-        The empty-plasmid upload is enabled only once a Variant base sequence is present. Once
-        both are set, "Open plasmid" shows the full plasmid view for choosing the
-        insertion location; "Insert Variant base" splices the Variant base into the plasmid (visually)
-        and saves the construct.
+        The tab offers a single selector listing every saved sequence in the database
+        (databank variants that carry DNA, plus saved Variant base sequences). Choosing
+        one and pressing "Use as Variant base" loads its DNA as the template for a new
+        mutation series (the same code path as an upload/fetch, which is shared by the
+        whole page). No raw-sequence or plasmid upload is offered here: a sequence is
+        started from the database, and plasmid insertion is done on the Plasmid page.
+
+        The variant-base sequence box and the PDB/UniProt/UniParc identifier fields are
+        still created (hidden) because they are page-level state the workflow reads (the
+        DNA template and its provenance) — they are simply no longer part of this tab.
 
         :param palette: the active colour palette.
         :param s: the UI scale factor.
@@ -388,60 +394,39 @@ class InputPage(ScrollableFrame):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
 
-        # Variant base sequence input (DNA/RNA/protein — FASTA or raw).
-        seq_label = QLabel("Wild-type sequence (DNA, RNA, or protein — FASTA or raw)")
-        seq_label.setStyleSheet(f"color: {palette.fg};")
-        lay.addWidget(seq_label, alignment=Qt.AlignmentFlag.AlignLeft)
-        self._dna_box = PlaceholderTextEdit(placeholder=">variant_base\nATGCGT…  (or paste raw DNA/RNA/protein)")
-        self._dna_box.setFixedHeight(round(150 * s))
+        # Hidden, page-level state holders (created here, not shown in this tab). The
+        # DNA box holds the loaded Variant base template; the identifier fields hold the
+        # PDB / UniProt provenance. They are read by the workflow and the rollover logic.
+        self._dna_box = PlaceholderTextEdit(placeholder=">variant_base\nATGCGT…", parent=tab)
+        self._dna_box.hide()
         self._dna_box.textChanged.connect(self._on_dna_text_changed)
-        lay.addWidget(self._dna_box)
-
-        # Sequence source controls: upload file + PDB / UniProt / UniParc retrieval.
-        source = QWidget()
-        source_layout = QHBoxLayout(source)
-        source_layout.setContentsMargins(0, 4, 0, 0)
-        source_layout.setSpacing(8)
-        upload_btn = QPushButton("Upload Sequence")
-        upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        upload_btn.setToolTip("Load a FASTA or plain sequence file into the box above")
-        upload_btn.clicked.connect(self._upload_sequence)
-        source_layout.addWidget(upload_btn)
-        self._pdb_edit = QLineEdit()
-        self._pdb_edit.setPlaceholderText("e.g. 4HHB")
-        self._pdb_edit.setFixedWidth(round(100 * s))
+        self._pdb_edit = QLineEdit(parent=tab)
+        self._pdb_edit.hide()
         self._pdb_edit.textChanged.connect(self._on_identifier_changed)
-        self._uniprot_edit = QLineEdit()
-        self._uniprot_edit.setPlaceholderText("e.g. P68871")
-        self._uniprot_edit.setFixedWidth(round(100 * s))
+        self._uniprot_edit = QLineEdit(parent=tab)
+        self._uniprot_edit.hide()
         self._uniprot_edit.textChanged.connect(self._on_identifier_changed)
-        self._uniparc_edit = QLineEdit()
-        self._uniparc_edit.setPlaceholderText("UniProt ID, e.g. P68871")
-        self._uniparc_edit.setFixedWidth(round(100 * s))
+        self._uniparc_edit = QLineEdit(parent=tab)
+        self._uniparc_edit.hide()
         self._uniparc_edit.textChanged.connect(self._on_identifier_changed)
-        for label, edit in (
-            ("PDB code", self._pdb_edit),
-            ("UniProt", self._uniprot_edit),
-            ("UniParc", self._uniparc_edit),
-        ):
-            lbl = QLabel(label)
-            lbl.setStyleSheet(f"color: {palette.fg};")
-            source_layout.addWidget(lbl)
-            source_layout.addWidget(edit)
-        fetch_btn = QPushButton("Fetch")
-        fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        fetch_btn.setToolTip("Retrieve the sequence from the RCSB (PDB), UniProt, or UniParc")
-        fetch_btn.clicked.connect(self._fetch_sequence)
-        source_layout.addWidget(fetch_btn)
-        source_layout.addStretch(1)
-        lay.addWidget(source)
 
-        # Start from a sequence already in the database.
+        # Visible: the "From Database" selector.
+        title = QLabel("Start from a variant base in the database")
+        title.setStyleSheet(f"color: {palette.fg};")
+        lay.addWidget(title, alignment=Qt.AlignmentFlag.AlignLeft)
+        hint = QLabel(
+            "Pick a sequence already stored in the database (a databank variant or a saved "
+            "Variant base) to use as the template for a new mutation series."
+        )
+        hint.setStyleSheet(f"color: {palette.fg_secondary};")
+        hint.setWordWrap(True)
+        lay.addWidget(hint, alignment=Qt.AlignmentFlag.AlignLeft)
+
         db_seq = QWidget()
         db_seq_layout = QHBoxLayout(db_seq)
         db_seq_layout.setContentsMargins(0, 4, 0, 0)
         db_seq_layout.setSpacing(8)
-        db_seq_label = QLabel("Start from saved sequence")
+        db_seq_label = QLabel("Variant base:")
         db_seq_label.setStyleSheet(f"color: {palette.fg};")
         db_seq_layout.addWidget(db_seq_label)
         self._db_sequences_combo = QComboBox()
@@ -451,8 +436,10 @@ class InputPage(ScrollableFrame):
             "whose DNA can be loaded as the template for a new mutation series."
         )
         db_seq_layout.addWidget(self._db_sequences_combo, 1)
-        use_btn = QPushButton("Use as template")
+        use_btn = QPushButton("Use as Variant base")
+        use_btn.setProperty("role", "primary")
         use_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        use_btn.setToolTip("Load the selected database sequence's DNA as the Variant base template")
         use_btn.clicked.connect(self._use_db_sequence)
         db_seq_layout.addWidget(use_btn)
         refresh_db_btn = QPushButton("Refresh")
@@ -461,47 +448,7 @@ class InputPage(ScrollableFrame):
         db_seq_layout.addWidget(refresh_db_btn)
         lay.addWidget(db_seq)
 
-        # Empty plasmid upload — gated on a Variant base sequence being present.
-        plasmid_row = QWidget()
-        plasmid_row_lay = QHBoxLayout(plasmid_row)
-        plasmid_row_lay.setSpacing(8)
-        plasmid_row_lay.addWidget(QLabel("Empty plasmid:"))
-        self._path2_plasmid_edit = QLineEdit()
-        self._path2_plasmid_edit.setPlaceholderText("Path to the empty plasmid (GenBank recommended, or FASTA)")
-        plasmid_row_lay.addWidget(self._path2_plasmid_edit, 1)
-        choose_vec_btn = QPushButton("Choose plasmid")
-        choose_vec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        choose_vec_btn.clicked.connect(self._path2_choose_plasmid)
-        plasmid_row_lay.addWidget(choose_vec_btn)
-        lay.addWidget(plasmid_row)
-        self._path2_plasmid_label = QLabel("Empty plasmid: not set (upload a Variant base sequence first)")
-        self._path2_plasmid_label.setStyleSheet(f"color: {palette.fg_secondary};")
-        self._path2_plasmid_label.setWordWrap(True)
-        lay.addWidget(self._path2_plasmid_label)
-
-        # Open-plasmid + Insert Variant base row.
-        insert_row = QWidget()
-        insert_row_lay = QHBoxLayout(insert_row)
-        insert_row_lay.setSpacing(8)
-        self._path2_open_btn = QPushButton("Open plasmid to choose insertion")
-        self._path2_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._path2_open_btn.setToolTip(
-            "Show the full plasmid view and click the backbone to set the Variant base insertion point."
-        )
-        self._path2_open_btn.setEnabled(False)
-        self._path2_open_btn.clicked.connect(self._path2_open_plasmid)
-        insert_row_lay.addWidget(self._path2_open_btn)
-        insert_row_lay.addStretch(1)
-        self._path2_insert_btn = QPushButton("Insert Variant base")
-        self._path2_insert_btn.setProperty("role", "primary")
-        self._path2_insert_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._path2_insert_btn.setToolTip(
-            "Splice the Variant base into the plasmid at the chosen site and save the construct."
-        )
-        self._path2_insert_btn.setEnabled(False)
-        self._path2_insert_btn.clicked.connect(self._path2_insert_variant_base)
-        insert_row_lay.addWidget(self._path2_insert_btn)
-        lay.addWidget(insert_row)
+        lay.addStretch(1)
         return tab
 
     def _build_path_iii_tab(self, palette: Any, s: float) -> QWidget:
@@ -608,23 +555,15 @@ class InputPage(ScrollableFrame):
 
     def _update_base_tab_state(self) -> None:
         """
-        Enable/disable the Path II plasmid controls based on the Variant base state.
+        Record whether a Variant base sequence is currently loaded.
 
-        The empty-plasmid upload and the Open/Insert buttons are only usable once a
-        Variant base sequence is present (Path II requires the Variant base first).
+        The "From Database" tab no longer has plasmid controls to gate; this simply
+        tracks the Variant-base state (kept for the status indicator and downstream
+        checks) and is called whenever the loaded sequence may have changed.
 
         :return: None.
         """
-        variant_base_present = bool(self._last_dna.strip())
-        self._path2_variant_base_set = variant_base_present
-        # The "Open plasmid" + "Insert Variant base" buttons need a plasmid AND a position; the
-        # plasmid chooser is enabled once a Variant base is present.
-        self._path2_open_btn.setEnabled(variant_base_present and self._path2_plasmid_loaded())
-        self._path2_insert_btn.setEnabled(
-            variant_base_present and self._path2_plasmid_loaded() and self._insertion_position is not None
-        )
-        if not variant_base_present:
-            self._path2_plasmid_label.setText("Empty plasmid: upload a Variant base sequence first, then the plasmid.")
+        self._path2_variant_base_set = bool(self._last_dna.strip())
 
     def _set_base_status(self, path: str, text: str) -> None:
         """
@@ -637,10 +576,6 @@ class InputPage(ScrollableFrame):
         self._variant_base_path = path
         self._base_status_label.setText(f"✓ Variant base set via path {path} — {text}. Add variants below.")
         self._base_status_label.show()
-
-    def _path2_plasmid_loaded(self) -> bool:
-        """Return True once Path II's empty plasmid has been parsed."""
-        return self._plasmid is not None
 
     # ------------------------------------------------------------------
     # Path I: plasmid + gene selection → commit the variant base (gene CDS)
@@ -812,131 +747,8 @@ class InputPage(ScrollableFrame):
         self._app.status(f"Variant base (gene {feature.name!r}) saved.")
 
     # ------------------------------------------------------------------
-    # Path II: Variant base + empty plasmid → insert the Variant base into the plasmid
-    # ------------------------------------------------------------------
-
-    def _path2_choose_plasmid(self) -> None:
-        """Choose (and parse) Path II's empty plasmid; gated on a Variant base being present."""
-        from primut.core import plasmid_map
-
-        if not self._last_dna.strip():
-            self._status_label.setText("Upload a Variant base sequence first, then the empty plasmid.")
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Choose Empty Plasmid",
-            "",
-            "GenBank (*.gb *.gbk *.genbank);;FASTA (*.fasta *.fa *.fna);;All files (*)",
-        )
-        if not path:
-            return
-        try:
-            plasmid = plasmid_map.parse_plasmid(path)
-        except Exception as exc:
-            self._status_label.setText(f"Could not parse plasmid: {exc}")
-            return
-        self._plasmid = plasmid
-        self._insertion_position = None
-        self._path2_plasmid_edit.setText(path)
-        self._path2_plasmid_label.setText(
-            f"Empty plasmid: {plasmid.name!r} ({plasmid.length} bp). Open it to set the insertion site."
-        )
-        self._update_base_tab_state()
-        self._status_label.setText(
-            f"Loaded empty plasmid {plasmid.name!r}. Open it to choose the Variant base insertion site."
-        )
-
-    def _path2_open_plasmid(self) -> None:
-        """Open the full-screen Plasmid page for choosing the Variant base insertion location."""
-        if self._plasmid is None:
-            self._status_label.setText("Choose an empty plasmid first.")
-            return
-        from primut.gui.pages.plasmid_page import PlasmidPage
-
-        plasmid_page = self._app._page("PlasmidPage")
-        if isinstance(plasmid_page, PlasmidPage):
-            plasmid_page._enter_selection_mode(self._plasmid)
-        self._app.show_frame("PlasmidPage")
-        self._status_label.setText(
-            "On the Plasmid page: click the backbone to set the Variant base insertion point, then return here."
-        )
-
-    def _path2_insert_variant_base(self) -> None:
-        """
-        Splice the Variant base into Path II's plasmid at the chosen site (visually) and save it.
-
-        The full construct (plasmid + Variant base) is stored via the existing plasmid-construct
-        mechanism (role=plasmid) and the Variant base base is marked as set.
-        """
-        from primut.core import plasmid_map
-        from primut.gui.pages.plasmid_page import PlasmidPage
-
-        if self._plasmid is None:
-            self._status_label.setText("Choose an empty plasmid first.")
-            return
-        # Capture the insertion point chosen on the full Plasmid page (if the user
-        # set it there and then returned here).
-        if self._insertion_position is None:
-            plasmid_page = self._app._page("PlasmidPage")
-            if isinstance(plasmid_page, PlasmidPage):
-                self._insertion_position = plasmid_page._map.insertion_position()
-        if self._insertion_position is None:
-            self._status_label.setText("Open the plasmid and click the backbone to set the insertion point first.")
-            return
-        variant_base_dna = self._last_dna.strip()
-        if not variant_base_dna:
-            self._status_label.setText("No Variant base sequence to insert.")
-            return
-        # Ensure the Variant base in the box is DNA (translate protein → not possible; require DNA).
-        if set(variant_base_dna.upper()) <= set("ACGTU"):
-            gene = variant_base_dna.upper().replace("U", "T")
-        else:
-            self._status_label.setText("The Variant base must be a DNA sequence to insert into the plasmid.")
-            return
-        plasmid = self._plasmid
-        position = self._insertion_position
-        construct_dna = plasmid.sequence[:position] + gene + plasmid.sequence[position:]
-        project = self._project_edit.text().strip() or plasmid.name
-        construct_name = f"{project}_{plasmid.name}_variant_base_ins{position + 1}"
-        from primut.io import variant_base_io
-
-        meta = {
-            "plasmid_name": plasmid.name,
-            "insertion_position": position,
-            "gene": gene,
-            "gene_name": "Variant base",
-            "gene_length": len(gene),
-            "is_circular": plasmid.is_circular,
-            "construct_length": len(construct_dna),
-        }
-        import json
-
-        if variant_base_io.get_variant_base_sequence(self._app.engine, construct_name) is None:
-            variant_base_io.add_plasmid_construct(
-                self._app.engine,
-                construct_name,
-                construct_dna,
-                description=f"Empty plasmid {plasmid.name} with the Variant base inserted at position {position + 1}.",
-                plasmid_meta=json.dumps(meta),
-            )
-        self._set_base_status("II", f"Variant base inserted into {plasmid.name!r}; construct {construct_name!r} saved")
-        # Show the inserted Variant base on the Path I full map (visual confirmation).
-        self._path1_plasmid_map.set_plasmid(
-            plasmid_map.Plasmid(name=plasmid.name, sequence=plasmid.sequence, is_circular=plasmid.is_circular)
-        )
-        self._path1_plasmid_map.set_inserted_gene(position, position + len(gene), "#4CAF50", "Variant base")
-        self._status_label.setText(
-            f"Inserted Variant base into {plasmid.name!r} at position {position + 1}. Saved as {construct_name!r}."
-        )
-        self._app.status(f"Variant base inserted into plasmid; construct {construct_name!r} saved.")
-
-    # ------------------------------------------------------------------
     # Sequence sourcing: upload, fetch (PDB / UniProt), and auto-conversion
     # ------------------------------------------------------------------
-
-    def _upload_sequence(self) -> None:
-        """Open a file picker and load a FASTA / plain sequence into the box."""
-        self._upload_sequence_to(self._dna_box)
 
     def _upload_sequence_to(self, box: Any) -> None:
         """
@@ -974,15 +786,6 @@ class InputPage(ScrollableFrame):
         """
         box.set_content(sequence)
         self._status_label.setText(f"Loaded {name!r} into the sequence box.")
-
-    def _fetch_sequence(self) -> None:
-        """Fetch a sequence from the Path II PDB code, UniProt, or UniParc (background)."""
-        self._fetch_from_edits(
-            self._pdb_edit,
-            self._uniprot_edit,
-            self._uniparc_edit,
-            lambda seq, name: self._apply_sequence(seq, source=name, new_sequence_name=name, keep_identifiers=True),
-        )
 
     def _fetch_from_edits(
         self, pdb_edit: QLineEdit, uniprot_edit: QLineEdit, uniparc_edit: QLineEdit, apply: Any
@@ -1133,6 +936,8 @@ class InputPage(ScrollableFrame):
         # Group the new series under the source variant's project, if it has one.
         if entry.get("project") and self._project_edit.text().strip() != entry["project"]:
             self._project_edit.setText(entry["project"])
+        if self._last_dna.strip():
+            self._set_base_status("II", f"started from database sequence {entry['name']!r}")
         self._status_label.setText(
             f"Loaded {entry['name']!r} from the database as the starting template — "
             f"add new mutations to build a series on top of it."
@@ -1703,9 +1508,8 @@ class InputPage(ScrollableFrame):
             self._apply_sequence(new_content, source="paste")
         else:
             self._last_dna = new_content
-        # Path II gating: the empty-plasmid upload is enabled once a Variant base is present.
-        if getattr(self, "_path2_open_btn", None) is not None:
-            self._update_base_tab_state()
+        # Refresh the (shared) Variant-base state.
+        self._update_base_tab_state()
 
     def _commit_and_clear(self, keep_identifiers: bool = False) -> tuple[int, str | None]:
         """

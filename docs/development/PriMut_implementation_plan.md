@@ -1089,6 +1089,7 @@ Every selection is saved to `ConfigManager` on change and applied live (the alig
 
 **New Project page:**
 
+- **Variant-base wizard (three tabs).** The Variant base is created via one of three paths: **1 · Plasmid + gene** (upload an annotated plasmid, pick a gene, its CDS becomes the Variant base), **2 · From Database** (a single selector listing every saved sequence in the database — databank variants with DNA plus saved Variant base sequences; picking one and pressing **Use as Variant base** loads its DNA as the template), and **3 · Mutation extractor** (independent). The center "From Database" tab offers only the database selector — no raw-sequence or plasmid upload; the DNA box and PDB/UniProt/UniParc provenance fields still exist (hidden) as page-level state the workflow reads, and plasmid insertion is done on the dedicated Plasmid page.
 - Output directory selection (`filedialog.askdirectory`)
 - DNA sequence text box (with placeholder)
 - Sequence management: Save Sequence, Load/Manage Sequences, Undo Sequence Changes

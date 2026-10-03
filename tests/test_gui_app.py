@@ -202,17 +202,6 @@ def test_input_page_apply_sequence_keeps_protein(app_instance, qapp) -> None:
     assert page._dna_box.get_content() == "MKTLPVWY"
 
 
-def test_input_page_fetch_requires_an_id(app_instance, qapp) -> None:
-    """Fetching with no PDB / UniProt id set shows a hint, not an error."""
-    from primut.gui.pages.input_page import InputPage
-
-    page = app_instance._page("InputPage")
-    assert isinstance(page, InputPage)
-    page._fetch_sequence()
-    qapp.processEvents()
-    assert "Enter" in page._status_label.text() or "PDB" in page._status_label.text()
-
-
 def test_input_page_lists_database_sequences(app_instance, qapp) -> None:
     """The 'Start from saved sequence' combo lists stored variants + Variant base sequences."""
     from primut.gui.pages.input_page import InputPage
@@ -234,7 +223,7 @@ def test_input_page_lists_database_sequences(app_instance, qapp) -> None:
 
 
 def test_input_page_use_db_sequence_loads_dna_as_template(app_instance, qapp) -> None:
-    """'Use as template' loads the selected sequence's DNA and sets name + project."""
+    """'Use as Variant base' loads the selected database sequence's DNA and sets name + project."""
     from primut.gui.pages.input_page import InputPage
     from primut.io import databank_io
 
@@ -348,12 +337,32 @@ def test_input_page_has_three_wizard_tabs(app_instance, qapp) -> None:
     assert isinstance(page, InputPage)
     assert page._base_tabs is not None
     tabs = [page._base_tabs.tabText(i) for i in range(page._base_tabs.count())]
-    assert tabs == ["1 · Plasmid + gene", "2 · Variant base + empty plasmid", "3 · Mutation extractor"]
-    # The path I full-screen map and path II controls exist.
+    assert tabs == ["1 · Plasmid + gene", "2 · From Database", "3 · Mutation extractor"]
+    # The path I full-screen map and the path II "From Database" selector exist.
     assert page._path1_plasmid_map is not None
     assert page._path1_done_btn is not None
-    assert page._path2_insert_btn is not None
+    assert page._db_sequences_combo is not None
     del QTabWidget
+
+
+def test_input_page_path_ii_is_from_database_selector(app_instance, qapp) -> None:
+    """The center tab is 'From Database': a selector, with no visible sequence/plasmid upload."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # The "From Database" tab (index 1) shows the database sequence selector.
+    assert page._base_tabs.tabText(1) == "2 · From Database"
+    assert page._db_sequences_combo is not None
+    # The raw-sequence box and identifier fields exist (shared state) but are hidden —
+    # the tab no longer offers a sequence/plasmid upload UI.
+    assert page._dna_box is not None and not page._dna_box.isVisible()
+    assert page._pdb_edit is not None and not page._pdb_edit.isVisible()
+    assert page._uniprot_edit is not None and not page._uniprot_edit.isVisible()
+    # Switching to the tab reveals the selector (within the active tab page).
+    page._base_tabs.setCurrentIndex(1)
+    qapp.processEvents()
+    assert page._db_sequences_combo.isVisibleTo(page._base_tabs.currentWidget())
 
 
 def test_input_page_path_i_has_fetch_controls(app_instance, qapp) -> None:
@@ -450,87 +459,6 @@ def test_input_page_path_i_select_gene_and_done_saves_wt(app_instance, qapp) -> 
     assert variant_base.dna == "ATG" + "GAA" * 8 + "TAA"
     assert page._variant_base_path == "I"
     assert "TESTPROJ_gfp" in page._status_label.text()
-
-
-def test_input_page_path_ii_variant_base_gates_plasmid_upload(app_instance, qapp, tmp_path) -> None:
-    """Path II: the empty-plasmid upload is refused until a Variant base sequence is present."""
-    from primut.core import plasmid_map
-    from primut.gui.pages.input_page import InputPage
-
-    page = app_instance._page("InputPage")
-    assert isinstance(page, InputPage)
-    # No Variant base yet → the gate refuses the plasmid.
-    assert page._last_dna == ""
-    fasta = tmp_path / "empty_plasmid.fasta"
-    fasta.write_text(">v\n" + "ACGT" * 50 + "\n", encoding="utf-8")
-    from unittest.mock import patch
-
-    with patch("primut.gui.pages.input_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
-        page._path2_choose_plasmid()
-    qapp.processEvents()
-    assert page._plasmid is None  # refused: no Variant base
-    assert "Variant base sequence first" in page._status_label.text()
-    # Now set a Variant base (DNA) → the plasmid is accepted.
-    page._last_dna = "ATG" + "GAA" * 8 + "TAA"
-    page._update_base_tab_state()
-    with patch("primut.gui.pages.input_page.QFileDialog.getOpenFileName", return_value=(str(fasta), "")):
-        page._path2_choose_plasmid()
-    qapp.processEvents()
-    assert page._plasmid is not None  # accepted: Variant base present
-    assert page._path2_open_btn.isEnabled()
-    del plasmid_map
-
-
-def test_input_page_path_ii_insert_variant_base_saves_construct(app_instance, qapp) -> None:
-    """Path II: inserting the Variant base into the plasmid saves a role=plasmid construct."""
-    from primut.gui.pages.input_page import InputPage
-    from primut.io import variant_base_io
-
-    page = app_instance._page("InputPage")
-    assert isinstance(page, InputPage)
-    # Variant base DNA + an empty plasmid + a chosen insertion point.
-    variant_base_dna = "ATG" + "GAA" * 8 + "TAA"
-    page._last_dna = variant_base_dna
-    page._plasmid = _test_plasmid()  # 120 bp circular
-    page._insertion_position = 50
-    page._project_edit.setText("TESTPROJ")
-    page._path2_insert_variant_base()
-    qapp.processEvents()
-    # The construct is stored (role=plasmid) and the Variant base base is marked as set.
-    assert page._variant_base_path == "II"
-    construct = variant_base_io.get_variant_base_sequence(app_instance.engine, "TESTPROJ_TESTV_variant_base_ins51")
-    assert construct is not None
-    # The construct is the plasmid with the Variant base spliced in at position 50.
-    expected = _test_plasmid().sequence[:50] + variant_base_dna + _test_plasmid().sequence[50:]
-    assert construct.dna == expected
-    # The inserted Variant base is shown on the path I full map (visual confirmation).
-    assert page._path1_plasmid_map.inserted_gene() is not None
-    # The variant-base indicator is set.
-    assert "path II" in page._base_status_label.text()
-
-
-def test_input_page_shown_refreshes_path_ii_gating(app_instance, qapp) -> None:
-    """ShowEvent captures the Plasmid-page insertion point and enables Insert Variant base."""
-    from primut.gui.pages.input_page import InputPage
-
-    page = app_instance._page("InputPage")
-    assert isinstance(page, InputPage)
-    variant_base_dna = "ATG" + "GAA" * 8 + "TAA"
-    page._last_dna = variant_base_dna
-    page._plasmid = _test_plasmid()
-    page._insertion_position = None  # not set yet on this page
-    page._update_base_tab_state()
-    assert not page._path2_insert_btn.isEnabled()  # no position yet
-    # The user set the position on the full Plasmid page (simulated).
-    plasmid_page = app_instance._page("PlasmidPage")
-    plasmid_page._map.set_insertion_position(60)
-    # Returning to the New Project page (showEvent) captures it and enables Insert.
-    from PySide6.QtGui import QShowEvent
-
-    page.showEvent(QShowEvent())
-    qapp.processEvents()
-    assert page._insertion_position == 60
-    assert page._path2_insert_btn.isEnabled()
 
 
 def test_input_page_paths_i_ii_mutually_exclusive(app_instance, qapp) -> None:
