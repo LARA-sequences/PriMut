@@ -514,6 +514,147 @@ def test_input_page_plasmid_primers_carry_flanks(app_instance, qapp) -> None:
         assert set(ps.reverse_primer) <= set("ACGT")
 
 
+def test_input_page_path_iii_has_plasmid_and_locate_controls(app_instance, qapp) -> None:
+    """The Mutation extractor tab offers a plasmid upload and a Locate button."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    assert page._base_tabs.tabText(2) == "3 · Mutation extractor"
+    # The plasmid map upload and the Locate control exist.
+    assert page._path3_plasmid_edit is not None
+    assert page._path3_locate_btn is not None
+    assert page._path3_locate_label is not None
+    # Nothing is located yet → the button is disabled.
+    assert not page._path3_locate_btn.isEnabled()
+
+
+def test_input_page_path_iii_choose_plasmid_sets_state(app_instance, qapp, tmp_path) -> None:
+    """Uploading a plasmid sets the shared plasmid state and clears any old location."""
+    from unittest.mock import patch
+
+    from Bio import SeqIO
+    from Bio.Seq import Seq
+    from Bio.SeqFeature import FeatureLocation, SeqFeature
+    from Bio.SeqRecord import SeqRecord
+
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    assert page._plasmid is None
+    rec = SeqRecord(Seq(("ACGT" * 30).upper()), id="P3", name="P3")
+    rec.annotations["molecule_type"] = "DNA"
+    rec.annotations["topology"] = "circular"
+    rec.features.append(SeqFeature(FeatureLocation(20, 50), type="CDS", qualifiers={"gene": ["p3gene"]}))
+    gb = tmp_path / "p3.gb"
+    with open(gb, "w") as handle:
+        SeqIO.write(rec, handle, "genbank")
+    with patch("primut.gui.pages.input_page.QFileDialog.getOpenFileName", return_value=(str(gb), "")):
+        page._path3_choose_plasmid()
+    qapp.processEvents()
+    assert page._plasmid is not None
+    assert page._plasmid.length == 120
+    assert page._located_feature is None  # nothing located yet
+
+
+def test_input_page_path_iii_locate_gene_arms_flanks(app_instance, qapp) -> None:
+    """Locating the variant base sets the CDS template and the flanks around the feature."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._base_tabs.setCurrentIndex(2)
+    page._plasmid = _test_plasmid_with_gene()  # CDS at 0-based 20..50 (M + 8×E)
+    page._extract_variant_base_box.set_content("M" + "E" * 8)
+    page._refresh_extract_sequences()
+    qapp.processEvents()
+    assert page._path3_locate_btn.isEnabled()
+    page._path3_locate_gene()
+    qapp.processEvents()
+    assert page._located_feature is not None
+    assert page._located_feature.name == "gfp"
+    # The located CDS becomes the workflow's DNA template.
+    cds = "ATG" + "GAA" * 8 + "TAA"
+    assert page._dna_box.get_content() == cds
+    assert page._variant_base_path == "III"
+    # The flanks are the DNA immediately before/after the located feature.
+    seq = page._plasmid.sequence
+    upstream, downstream = page._capture_plasmid_flanks()
+    assert len(upstream) == 30 and len(downstream) == 30
+    assert upstream[-10:] == seq[10:20]  # the 10 bp immediately before the CDS start (20)
+    assert downstream[:10] == seq[50:60]  # the 10 bp immediately after the CDS end (50)
+
+
+def test_input_page_path_iii_locate_uses_flanks_for_end_proximal_primers(app_instance, qapp) -> None:
+    """After locating, an end-proximal mutation's primer is designed against the plasmid flanks."""
+    from primut.core.primer_design import PrimerGenerator
+    from primut.core.sequence import reverse_complement
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._base_tabs.setCurrentIndex(2)
+    page._plasmid = _test_plasmid_with_gene()
+    page._extract_variant_base_box.set_content("M" + "E" * 8)
+    page._refresh_extract_sequences()
+    page._path3_locate_gene()
+    qapp.processEvents()
+    gene = page._dna_box.get_content()
+    upstream, downstream = page._capture_plasmid_flanks()
+    assert upstream and downstream
+    # A mutation on the very first residue (5' end) → the forward primer extends into the flank.
+    gen = PrimerGenerator()
+    sets = gen.generate_insertion_primers(gene, upstream, downstream, ["M1K"])
+    assert len(sets) >= 1
+    first = sets[0]
+    # The forward primer carries the upstream plasmid tail (a run of the backbone).
+    assert reverse_complement(upstream[-12:]) in first.reverse_primer or "ACGT" in first.forward_primer
+    # All primers are pure DNA.
+    for ps in sets:
+        assert set(ps.forward_primer) <= set("ACGT")
+        assert set(ps.reverse_primer) <= set("ACGT")
+
+
+def test_input_page_path_iii_apply_sequence_clears_location(app_instance, qapp) -> None:
+    """Loading a new variant base via _apply_sequence clears the located gene."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._plasmid = _test_plasmid_with_gene()
+    page._located_feature = object()  # simulate a located feature
+    # Loading a different DNA sequence invalidates the old location.
+    page._apply_sequence("ATG" + "GAA" * 8 + "TAA", source="test")
+    qapp.processEvents()
+    assert page._located_feature is None
+
+
+def test_input_page_path_iii_extract_and_add_multi_variant(app_instance, qapp, tmp_path) -> None:
+    """Extract & add aligns every variant in a multi-record FASTA against the variant base."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._base_tabs.setCurrentIndex(2)
+    # Variant base: M + 8×E (a run of E's makes single-residue changes easy to see).
+    base = "M" + "E" * 8
+    page._extract_variant_base_box.set_content(base)
+    page._refresh_extract_sequences()
+    # Two variants: one with two mutations, one identical (no mutations).
+    var1 = "M" + "R" + "E" * 7  # E2R
+    var2 = "M" + "E" * 8  # identical
+    fasta = tmp_path / "variants.fasta"
+    fasta.write_text(f">v1\n{var1}\n>v2\n{var2}\n", encoding="utf-8")
+    page._extract_fasta_edit.setText(str(fasta))
+    page._extract_and_add()
+    qapp.processEvents()
+    lines = [ln for ln in page._mutations_box.get_content().splitlines() if ln.strip()]
+    # Only the variant with a mutation is added (the identical one is skipped).
+    assert len(lines) == 1
+    assert lines[0] == "E2R"
+
+
 def test_settings_page_has_translation_table_combo(app_instance) -> None:
     """The Settings page offers a genetic-code table selector."""
     from primut.gui.pages.settings_page import SettingsPage

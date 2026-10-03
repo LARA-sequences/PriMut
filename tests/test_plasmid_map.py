@@ -211,3 +211,91 @@ def test_find_gene_in_plasmid_empty_protein_returns_none() -> None:
     """An empty protein → (None, 0.0)."""
     p = _gene_plasmid()
     assert pm.find_gene_in_plasmid(p, "", table=11) == (None, 0.0)
+
+
+def test_flanks_around_feature_upstream_downstream() -> None:
+    """flanks_around_feature returns the DNA before the start and after the end."""
+    p = _gene_plasmid()
+    feature = p.features[0]  # 0-based 30..60
+    up, down = pm.flanks_around_feature(p, feature, upstream=10, downstream=12)
+    assert up == p.sequence[20:30]  # 10 bp immediately before start=30
+    assert down == p.sequence[60:72]  # 12 bp immediately after end=60
+    assert len(up) == 10 and len(down) == 12
+
+
+def test_flanks_around_feature_circular_wraps_origin() -> None:
+    """A feature near the origin wraps its flanks around the end of the sequence."""
+    p = _gene_plasmid()  # 120 bp circular
+    # A feature spanning the origin: 0-based 110..10 (wraps).
+    feature = pm.PlasmidFeature(name="edge", start=110, end=10, feature_type="CDS", strand=1, location="111..10")
+    p.features.append(feature)
+    up, down = pm.flanks_around_feature(p, feature, upstream=5, downstream=5)
+    # upstream = 5 bp before start=110 → positions 105..110
+    assert up == p.sequence[105:110]
+    # downstream = 5 bp after end=10 → positions 10..15
+    assert down == p.sequence[10:15]
+    assert len(up) == 5 and len(down) == 5
+
+
+def test_flanks_around_feature_linear_truncates() -> None:
+    """On a linear plasmid a feature at the start has no upstream flank."""
+    cds = "ATG" + "GAA" * 8 + "TAA"
+    seq = "GGGGG" + cds + "CCCCC"
+    feature = pm.PlasmidFeature(name="g", start=5, end=5 + len(cds), feature_type="CDS", strand=1, location="x")
+    p = pm.Plasmid(name="lin", sequence=seq, is_circular=False, features=[feature])
+    up, down = pm.flanks_around_feature(p, feature, upstream=3, downstream=3)
+    assert up == "GGG"
+    assert down == "CCC"
+
+
+def test_flanks_around_feature_empty_sequence() -> None:
+    """An empty plasmid sequence yields empty flanks."""
+    feature = pm.PlasmidFeature(name="g", start=0, end=3, feature_type="CDS", strand=1, location="x")
+    p = pm.Plasmid(name="empty", sequence="", is_circular=True, features=[feature])
+    assert pm.flanks_around_feature(p, feature, upstream=5, downstream=5) == ("", "")
+
+
+def test_locate_gene_with_flanks_returns_cds_and_flanks() -> None:
+    """locate_gene_with_flanks finds the gene and returns its CDS + flanks."""
+    p = _gene_plasmid()
+    protein = "M" + "E" * 8 + "*"
+    feature, identity, cds, up, down = pm.locate_gene_with_flanks(p, protein, table=11, upstream=9, downstream=9)
+    assert feature is not None and feature.name == "gfp"
+    assert identity > 0.9
+    assert cds == "ATG" + "GAA" * 8 + "TAA"
+    assert up == p.sequence[21:30]
+    assert down == p.sequence[60:69]
+
+
+def test_locate_gene_with_flanks_no_match_returns_none() -> None:
+    """A plasmid with no genes returns (None, identity, "", "", "")."""
+    p = pm.Plasmid(name="empty", sequence="ACGTACGT", is_circular=True)
+    assert pm.locate_gene_with_flanks(p, "MKTLP", table=11) == (None, 0.0, "", "", "")
+
+
+def test_locate_gene_with_flanks_picks_best_feature() -> None:
+    """With two genes, the query protein locates the matching one (high identity)."""
+    p = _gene_plasmid()  # gfp: M + 8×E
+    other_cds = "ATG" + "AAA" * 8 + "TAA"  # M + 8×K (different protein)
+    start = 90
+    p.sequence = p.sequence[:start] + other_cds + p.sequence[start + 30 :]
+    other = pm.PlasmidFeature(name="other", start=start, end=start + 30, feature_type="CDS", strand=1, location="x")
+    p.features.append(other)
+    # Query with the gfp protein → gfp is the best match.
+    feature, identity, cds, _, _ = pm.locate_gene_with_flanks(p, "M" + "E" * 8 + "*", table=11)
+    assert feature is not None and feature.name == "gfp"
+    assert identity > 0.9
+    assert cds == "ATG" + "GAA" * 8 + "TAA"
+    # Query with the other protein → that one wins.
+    feature2, _, cds2, _, _ = pm.locate_gene_with_flanks(p, "M" + "K" * 8 + "*", table=11)
+    assert feature2 is not None and feature2.name == "other"
+    assert cds2 == other_cds
+
+
+def test_locate_gene_with_flanks_low_identity_still_returns_best() -> None:
+    """A non-matching protein still returns the best feature, with a low identity."""
+    p = _gene_plasmid()
+    feature, identity, cds, up, down = pm.locate_gene_with_flanks(p, "MKKSWTT", table=11)
+    assert feature is not None  # best (only) feature is returned
+    assert identity < 0.5  # clearly a poor match
+    assert cds and up and down  # CDS + flanks are still provided

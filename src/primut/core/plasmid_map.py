@@ -380,3 +380,64 @@ def build_insertion_template(
     gene = gene_cds.upper().strip()
     upstream_flank, downstream_flank = flanking_sequence(plasmid, insertion_position, upstream, downstream)
     return upstream_flank + gene + downstream_flank
+
+
+def flanks_around_feature(
+    plasmid: Plasmid,
+    feature: PlasmidFeature,
+    upstream: int = DEFAULT_PLASMID_FLANK_BASES,
+    downstream: int = DEFAULT_PLASMID_FLANK_BASES,
+) -> tuple[str, str]:
+    """
+    Extract the plasmid flanking DNA around a *located* gene feature.
+
+    Unlike :func:`flanking_sequence` (which computes flanks around a single
+    insertion *point*), this computes the DNA immediately **before the feature's
+    start** (the 5′ side of the gene) and immediately **after its end** (the 3′
+    side). These are exactly the flanks the first/last primers anneal into when a
+    mutation sits near an end of the gene.
+
+    :param plasmid: the parsed plasmid (source of the sequence).
+    :param feature: the located gene feature.
+    :param upstream: number of bp of flanking DNA upstream of the feature start.
+    :param downstream: number of bp of flanking DNA downstream of the feature end.
+    :return: ``(upstream_flank, downstream_flank)`` DNA strings.
+    """
+    if not plasmid.sequence:
+        return "", ""
+    upstream_flank = _wrap_slice(plasmid.sequence, feature.start - upstream, upstream, plasmid.is_circular)
+    downstream_flank = _wrap_slice(plasmid.sequence, feature.end, downstream, plasmid.is_circular)
+    return upstream_flank, downstream_flank
+
+
+def locate_gene_with_flanks(
+    plasmid: Plasmid,
+    protein: str,
+    table: int = 11,
+    upstream: int = DEFAULT_PLASMID_FLANK_BASES,
+    downstream: int = DEFAULT_PLASMID_FLANK_BASES,
+) -> tuple[PlasmidFeature | None, float, str, str, str]:
+    """
+    Locate the gene for ``protein`` on ``plasmid`` and return its CDS + flanks.
+
+    This is the single entry point for the Mutation-extractor "locate on the
+    plasmid" step: it finds the best-matching gene feature, returns the CDS (the
+    DNA template for primer design) and the plasmid DNA immediately upstream /
+    downstream of that feature (the flanks the first/last primers span). A high
+    returned identity confirms the GenBank annotation matches the supplied variant
+    base protein; a low one signals a possible annotation error.
+
+    :param plasmid: the parsed plasmid.
+    :param protein: the reference (variant base) protein sequence, one-letter.
+    :param table: the Biopython genetic-code table number (default 11, standard).
+    :param upstream: number of bp of upstream plasmid flank to return.
+    :param downstream: number of bp of downstream plasmid flank to return.
+    :return: ``(feature, identity, gene_cds, upstream_flank, downstream_flank)``;
+        ``feature`` is ``None`` and the CDS/flanks empty when no gene matches.
+    """
+    feature, identity = find_gene_in_plasmid(plasmid, protein, table=table)
+    if feature is None:
+        return None, identity, "", "", ""
+    gene_cds = feature_cds(plasmid, feature)
+    upstream_flank, downstream_flank = flanks_around_feature(plasmid, feature, upstream, downstream)
+    return feature, identity, gene_cds, upstream_flank, downstream_flank

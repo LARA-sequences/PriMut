@@ -70,9 +70,13 @@ class InputPage(ScrollableFrame):
         # Plasmid state for gene-insertion primer design.
         self._plasmid: Plasmid | None = None  # parsed plasmid (None until uploaded)
         self._insertion_position: int | None = None  # 0-based insertion point on the plasmid
+        # Path III (Mutation extractor): the gene feature located on the plasmid for the
+        # current variant base. When set, the workflow designs the first/last primers
+        # against the flanks around this feature (important for end-proximal mutations).
+        self._located_feature: Any = None
         # New Project wizard state: which variant-base path is active (I: plasmid+gene,
-        # II: Variant base+empty plasmid; III is the independent mutation extractor).
-        self._variant_base_path: str | None = None  # "I" | "II" | None
+        # II: From Database; III: Mutation extractor that also locates the base on a plasmid).
+        self._variant_base_path: str | None = None  # "I" | "II" | "III" | None
         self._path2_variant_base_set: bool = False  # Path II: a Variant base sequence is present
         # Path I: the gene selected on the plasmid and its (authoritative) protein.
         self._path1_selected_feature: Any = None
@@ -453,7 +457,15 @@ class InputPage(ScrollableFrame):
 
     def _build_path_iii_tab(self, palette: Any, s: float) -> QWidget:
         """
-        Build Path III: the mutation extractor (Variant base protein + variant FASTA(s) → mutations).
+        Build Path III: the mutation extractor.
+
+        The flow is: (1) upload the plasmid GenBank, (2) provide the variant base
+        protein (the reference the variants are compared against), (3) point at the
+        variant protein FASTA. "Extract & add" aligns every variant against the
+        variant base and adds the mutations; "Locate gene on plasmid" finds the
+        variant base on the uploaded plasmid and uses its position (CDS + plasmid
+        flanks) so the workflow can design the first/last primers against the real
+        plasmid — essential when a mutation sits close to a gene end.
 
         :param palette: the active colour palette.
         :param s: the UI scale factor.
@@ -464,21 +476,41 @@ class InputPage(ScrollableFrame):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(4)
 
-        ext_title = QLabel("Extract mutations from a variant FASTA")
+        ext_title = QLabel("Extract mutations, then locate the variant base on a plasmid")
         ext_title.setStyleSheet(f"color: {palette.fg}; font-weight: bold;")
         lay.addWidget(ext_title)
 
+        # (1) Plasmid GenBank upload — the map the variant base is located on.
+        path3_plasmid_row = QWidget()
+        path3_plasmid_row_lay = QHBoxLayout(path3_plasmid_row)
+        path3_plasmid_row_lay.setContentsMargins(0, 4, 0, 0)
+        path3_plasmid_row_lay.setSpacing(8)
+        path3_plasmid_row_lay.addWidget(QLabel("Plasmid map:"))
+        self._path3_plasmid_edit = QLineEdit()
+        self._path3_plasmid_edit.setPlaceholderText("Path to the plasmid (GenBank recommended, or FASTA)")
+        path3_plasmid_row_lay.addWidget(self._path3_plasmid_edit, 1)
+        choose_plasmid_btn = QPushButton("Choose plasmid")
+        choose_plasmid_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        choose_plasmid_btn.setToolTip(
+            "Upload the plasmid (GenBank/EMBL/FASTA) the variant base is located on, "
+            "so the primers can be designed against the real flanking DNA."
+        )
+        choose_plasmid_btn.clicked.connect(self._path3_choose_plasmid)
+        path3_plasmid_row_lay.addWidget(choose_plasmid_btn)
+        lay.addWidget(path3_plasmid_row)
+
+        # (2) Variant base protein — the reference the variants are compared against.
         ext_row = QWidget()
         ext_row_layout = QHBoxLayout(ext_row)
         ext_row_layout.setContentsMargins(0, 4, 0, 0)
         ext_row_layout.setSpacing(8)
-        ext_row_layout.addWidget(QLabel("Variant base sequence:"))
+        ext_row_layout.addWidget(QLabel("Variant base protein:"))
         self._extract_variant_base_combo = QComboBox()
         self._extract_variant_base_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._extract_variant_base_combo.setToolTip(
-            "The variant base sequence the variant FASTA is aligned against "
-            "(from the variant base box or the database)."
+            "The variant base protein the variant FASTA is aligned against (from the box below or the database)."
         )
+        self._extract_variant_base_combo.currentIndexChanged.connect(self._update_path_iii_state)
         ext_row_layout.addWidget(self._extract_variant_base_combo, 1)
         refresh_ext_btn = QPushButton("Refresh")
         refresh_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -527,6 +559,7 @@ class InputPage(ScrollableFrame):
         path3_fetch_lay.addStretch(1)
         lay.addWidget(path3_fetch_row)
 
+        # (3) Variant protein FASTA — the variants to compare against the variant base.
         ext_fasta_row = QWidget()
         ext_fasta_row_layout = QHBoxLayout(ext_fasta_row)
         ext_fasta_row_layout.setContentsMargins(0, 4, 0, 0)
@@ -549,9 +582,63 @@ class InputPage(ScrollableFrame):
         extract_ext_btn.clicked.connect(self._extract_and_add)
         ext_fasta_row_layout.addWidget(extract_ext_btn)
         lay.addWidget(ext_fasta_row)
+
+        # Locate the variant base on the plasmid and show the result.
+        locate_row = QWidget()
+        locate_row_lay = QHBoxLayout(locate_row)
+        locate_row_lay.setContentsMargins(0, 4, 0, 0)
+        locate_row_lay.setSpacing(8)
+        self._path3_locate_btn = QPushButton("Locate gene on plasmid")
+        self._path3_locate_btn.setProperty("role", "primary")
+        self._path3_locate_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._path3_locate_btn.setEnabled(False)
+        self._path3_locate_btn.setToolTip(
+            "Find the variant base on the uploaded plasmid. Its CDS becomes the primer-design "
+            "template and the flanking plasmid DNA is used for the first/last primers."
+        )
+        self._path3_locate_btn.clicked.connect(self._path3_locate_gene)
+        locate_row_lay.addWidget(self._path3_locate_btn)
+        self._path3_locate_label = QLabel("Locate needs a plasmid map and a Variant base protein.")
+        self._path3_locate_label.setStyleSheet(f"color: {palette.fg_secondary};")
+        self._path3_locate_label.setWordWrap(True)
+        locate_row_lay.addWidget(self._path3_locate_label, 1)
+        lay.addWidget(locate_row)
+
         lay.addStretch(1)
         self._refresh_extract_sequences()
+        self._update_path_iii_state()
         return tab
+
+    def _selected_extract_variant_base(self) -> str:
+        """
+        Return the one-letter protein of the currently selected Variant base in Path III.
+
+        :return: the selected variant base protein ("" when none is selected).
+        """
+        index = self._extract_variant_base_combo.currentIndex()
+        if index < 0 or index >= len(getattr(self, "_extract_entries", [])):
+            return ""
+        return self._extract_entries[index].get("seq", "")
+
+    def _update_path_iii_state(self) -> None:
+        """
+        Update the Path III "Locate gene on plasmid" enable state and hint.
+
+        The Locate button is enabled only when both a plasmid map has been uploaded
+        and a non-empty Variant base protein is selected; the hint explains what is
+        still missing otherwise.
+
+        :return: None.
+        """
+        has_plasmid = self._plasmid is not None
+        has_base = bool(self._selected_extract_variant_base().strip())
+        self._path3_locate_btn.setEnabled(has_plasmid and has_base)
+        if has_plasmid and has_base:
+            self._path3_locate_label.setText("Ready — locate the variant base on the plasmid.")
+        elif not has_plasmid:
+            self._path3_locate_label.setText("Upload a plasmid map to enable locating the variant base.")
+        else:
+            self._path3_locate_label.setText("Provide a Variant base protein to enable locating.")
 
     def _update_base_tab_state(self) -> None:
         """
@@ -953,20 +1040,26 @@ class InputPage(ScrollableFrame):
 
     def _capture_plasmid_flanks(self) -> tuple[str, str]:
         """
-        Return the plasmid flanking DNA for the current insertion point.
+        Return the plasmid flanking DNA for the current located gene / insertion point.
 
-        Computes the upstream/downstream flanks (using the configured flank size)
-        for the loaded plasmid and insertion point. Returns empty strings when no
-        plasmid + insertion point are set.
+        When a gene feature has been located on the plasmid (Path III), the flanks
+        are the DNA immediately before/after that feature (``flanks_around_feature``).
+        Otherwise, when an insertion point is set, the flanks are around that point.
+        Returns empty strings when neither a located feature nor an insertion point
+        is available.
 
         :return: ``(upstream_flank, downstream_flank)`` DNA strings.
         """
-        if not self._plasmid_insertion_ready() or self._plasmid is None or self._insertion_position is None:
+        if self._plasmid is None:
             return "", ""
         from primut.core import plasmid_map
 
         flank = int(self._app.config_manager.get_config().plasmid_flank_bases)
-        return plasmid_map.flanking_sequence(self._plasmid, self._insertion_position, flank, flank)
+        if self._located_feature is not None:
+            return plasmid_map.flanks_around_feature(self._plasmid, self._located_feature, flank, flank)
+        if self._insertion_position is not None:
+            return plasmid_map.flanking_sequence(self._plasmid, self._insertion_position, flank, flank)
+        return "", ""
 
     def _apply_sequence(
         self, raw: str, source: str, new_sequence_name: str | None = None, keep_identifiers: bool = False
@@ -1004,6 +1097,9 @@ class InputPage(ScrollableFrame):
             translate_dna_to_protein,
         )
 
+        # A new variant base invalidates any previously located gene (it was found
+        # for the old sequence), so clear it before loading the new one.
+        self._located_feature = None
         seq_type = detect_sequence_type(raw)
         try:
             if seq_type == "nucleotide":
@@ -1240,6 +1336,7 @@ class InputPage(ScrollableFrame):
         except Exception as exc:
             self._extract_variant_base_combo.blockSignals(False)
             self._status_label.setText(f"Could not list variant base sequences: {exc}")
+            self._update_path_iii_state()
             return
 
         if current and any(e["display"] == current for e in self._extract_entries):
@@ -1249,6 +1346,7 @@ class InputPage(ScrollableFrame):
         else:
             self._extract_variant_base_combo.addItem("(no variant base sequence available)")
         self._extract_variant_base_combo.blockSignals(False)
+        self._update_path_iii_state()
 
     def _choose_extract_fasta(self) -> None:
         """Open a file picker for the variant protein FASTA."""
@@ -1306,6 +1404,89 @@ class InputPage(ScrollableFrame):
         self._mutations_box.set_content("\n".join(combined))
         self._status_label.setText(
             f"Extracted {total} mutation(s) across {len(new_lines)} variant(s) and added them to the list."
+        )
+
+    def _path3_choose_plasmid(self) -> None:
+        """
+        Choose (and parse) the plasmid the variant base will be located on.
+
+        Sets the shared :attr:`_plasmid` state and clears any previously located
+        gene (the old location is invalid for a different plasmid).
+
+        :return: None.
+        """
+        from primut.core import plasmid_map
+
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose Plasmid Map",
+            "",
+            "GenBank (*.gb *.gbk *.genbank *.embl);;FASTA (*.fasta *.fa *.fna);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            plasmid = plasmid_map.parse_plasmid(path)
+        except Exception as exc:
+            self._status_label.setText(f"Could not parse the plasmid: {exc}")
+            return
+        self._plasmid = plasmid
+        self._insertion_position = None
+        self._located_feature = None
+        self._path3_plasmid_edit.setText(path)
+        self._path3_locate_label.setText(f"Loaded plasmid {plasmid.name!r} ({plasmid.length} bp).")
+        self._status_label.setText(f"Loaded plasmid {plasmid.name!r} ({plasmid.length} bp).")
+        self._update_path_iii_state()
+
+    def _path3_locate_gene(self) -> None:
+        """
+        Locate the selected Variant base on the uploaded plasmid and arm primer design.
+
+        The best-matching gene feature is found by aligning the variant base protein
+        against every gene feature's translation. On a match, the feature's CDS
+        becomes the workflow's DNA template and the plasmid DNA immediately
+        upstream/downstream of the feature becomes the flanks used for the
+        first/last primers (so end-proximal mutations still get a good primer). A
+        low match identity is surfaced as a warning (possible annotation error).
+
+        :return: None.
+        """
+        from primut.core import plasmid_map
+
+        if self._plasmid is None:
+            self._status_label.setText("Upload a plasmid map first.")
+            return
+        protein = self._selected_extract_variant_base().strip()
+        if not protein:
+            self._status_label.setText("Provide a Variant base protein first.")
+            return
+        table = int(self._app.config_manager.get_config().translation_table)
+        flank = int(self._app.config_manager.get_config().plasmid_flank_bases)
+        feature, identity, gene_cds, upstream, downstream = plasmid_map.locate_gene_with_flanks(
+            self._plasmid, protein, table=table, upstream=flank, downstream=flank
+        )
+        if feature is None or not gene_cds:
+            self._located_feature = None
+            self._path3_locate_label.setText("No matching gene feature found on the plasmid.")
+            self._status_label.setText("No gene on the plasmid matches the Variant base protein.")
+            self._update_path_iii_state()
+            return
+        self._located_feature = feature
+        # The located CDS is the DNA template for the workflow; set it without
+        # triggering a rollover/commit of the previous sequence.
+        with self._suppress_loading():
+            self._dna_box.set_content(gene_cds)
+        self._last_dna = gene_cds
+        self._set_base_status("III", f"located {feature.name!r} on {self._plasmid.name!r}")
+        note = "" if identity >= 0.9 else "  (low match — check the annotation!)"
+        self._path3_locate_label.setText(
+            f"Located {feature.name!r} at {feature.location} "
+            f"(identity {identity * 100:.0f}%, CDS {len(gene_cds)} bp, "
+            f"flanks {len(upstream)}+{len(downstream)} bp){note}."
+        )
+        self._status_label.setText(
+            f"Located {feature.name!r} at {feature.location} (identity {identity * 100:.0f}%). "
+            f"Primer design will use the flanking plasmid DNA.{note}"
         )
 
     # ------------------------------------------------------------------
@@ -1485,6 +1666,7 @@ class InputPage(ScrollableFrame):
         self._last_dna = ""
         self._current_sequence_name = None
         self._prefix_source = None
+        self._located_feature = None
         self._sequence_view.set_sequence("", is_protein=False)
         self._sequence_view.hide()
 
