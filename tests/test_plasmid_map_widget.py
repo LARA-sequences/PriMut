@@ -85,7 +85,7 @@ def test_click_emits_selected_position(qapp) -> None:
 
 
 def test_zoom_stays_within_bounds(qapp) -> None:
-    """Wheel zoom keeps the factor within [min, max]."""
+    """Shift+wheel zoom keeps the factor within [min, max]."""
     w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.resize(300, 300)
@@ -93,25 +93,25 @@ def test_zoom_stays_within_bounds(qapp) -> None:
     from PySide6.QtCore import QPoint
     from PySide6.QtCore import Qt as _Qt
 
-    def _wheel(angle_y: int) -> QWheelEvent:
+    def _shift_wheel(angle_y: int) -> QWheelEvent:
         return QWheelEvent(
             QPointF(150, 150),
             QPointF(150, 150),
             QPoint(0, 0),
             QPoint(0, angle_y),
             Qt.MouseButton.NoButton,
-            Qt.KeyboardModifier.NoModifier,
+            Qt.KeyboardModifier.ShiftModifier,
             _Qt.ScrollPhase.NoScrollPhase,
             False,
         )
 
-    # Zoom in a lot (positive angle delta).
+    # Zoom in a lot (Shift+wheel).
     for _ in range(40):
-        w.wheelEvent(_wheel(-120))
+        w.wheelEvent(_shift_wheel(-120))
     assert w.zoom_factor() <= w._MAX_ZOOM + 1e-6
-    # Zoom out a lot (negative angle delta).
+    # Zoom out a lot (Shift+wheel).
     for _ in range(80):
-        w.wheelEvent(_wheel(120))
+        w.wheelEvent(_shift_wheel(120))
     assert w.zoom_factor() >= w._MIN_ZOOM - 1e-6
 
 
@@ -358,17 +358,18 @@ def test_selected_base_marker_drawn(qapp) -> None:
     assert accent > 20, f"expected accent marker pixels, found {accent}"
 
 
-def _wheel(qapp, w, angle_y: int) -> None:
-    """Send a vertical wheel event to ``w``."""
+def _wheel(qapp, w, angle_y: int, shift: bool = False) -> None:
+    """Send a vertical wheel event to ``w`` (optionally with Shift held, to zoom)."""
     from PySide6.QtCore import QPoint
 
+    modifier = Qt.KeyboardModifier.ShiftModifier if shift else Qt.KeyboardModifier.NoModifier
     ev = QWheelEvent(
         QPointF(150, 150),
         QPointF(150, 150),
         QPoint(0, 0),
         QPoint(0, angle_y),
         Qt.MouseButton.NoButton,
-        Qt.KeyboardModifier.NoModifier,
+        modifier,
         Qt.ScrollPhase.NoScrollPhase,
         False,
     )
@@ -391,28 +392,57 @@ def test_zoom_magnifies_sequence_window(qapp) -> None:
     assert w._letter_px() > overview_letter, "letters grow as the map is magnified"
 
 
-def test_wheel_zooms_until_readable_then_rotates(qapp) -> None:
-    """Below the readable zoom the wheel zooms; once readable it rotates instead."""
+def test_wheel_rotates_and_shift_wheel_zooms(qapp) -> None:
+    """Plain wheel rotates the plasmid; Shift+wheel zooms the periphery in/out."""
     w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
     w.resize(300, 300)
     qapp.processEvents()
-    # Below max zoom: wheel up zooms in (rotation stays put).
-    z0 = w.zoom_factor()
-    _wheel(qapp, w, 120)
-    assert w.zoom_factor() > z0
-    assert w.rotation() == 0.0
-    # Zoom all the way to the readable (max) zoom.
-    for _ in range(40):
-        _wheel(qapp, w, 120)
-    assert w.is_rotating()
+    # Plain wheel: rotates clockwise (zoom stays put), even at the overview.
     r0 = w.rotation()
-    _wheel(qapp, w, 120)  # now rotates clockwise, zoom stays at max
-    assert abs(w.rotation() - (r0 + PlasmidMapWidget._ROTATE_STEP)) < 1e-6
-    assert w.zoom_factor() >= PlasmidMapWidget._MAX_ZOOM - 1e-6
+    _wheel(qapp, w, 120)
+    assert abs(w.rotation() - (r0 + PlasmidMapWidget._ROTATE_STEP) % 360.0) < 1e-6
+    assert w.zoom_factor() == 1.0
+    # Plain wheel down: rotates counter-clockwise.
     r1 = w.rotation()
-    _wheel(qapp, w, -120)  # rotates counter-clockwise
+    _wheel(qapp, w, -120)
     assert abs(w.rotation() - (r1 - PlasmidMapWidget._ROTATE_STEP) % 360.0) < 1e-6
+    # Shift+wheel up (positive angle delta): zooms in.
+    z0 = w.zoom_factor()
+    _wheel(qapp, w, 120, shift=True)
+    assert w.zoom_factor() > z0
+    assert w.rotation() == r0  # rotation unchanged by the zoom
+    # Shift+wheel down (negative angle delta): zooms out (back toward the overview).
+    z1 = w.zoom_factor()
+    _wheel(qapp, w, -120, shift=True)
+    assert w.zoom_factor() < z1
+
+
+def test_ctrl_keys_zoom(qapp) -> None:
+    """Ctrl+plus zooms in and Ctrl+minus zooms out (keyboard shortcuts)."""
+    from PySide6.QtGui import QKeyEvent
+
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    w.resize(300, 300)
+    qapp.processEvents()
+
+    def _key(key: int) -> QKeyEvent:
+        return QKeyEvent(
+            QEvent.Type.KeyPress,
+            key,
+            Qt.KeyboardModifier.ControlModifier,
+            "",
+            False,
+            False,
+        )
+
+    z0 = w.zoom_factor()
+    w.keyPressEvent(_key(Qt.Key.Key_Plus))
+    assert w.zoom_factor() > z0, "Ctrl+plus should zoom in"
+    z1 = w.zoom_factor()
+    w.keyPressEvent(_key(Qt.Key.Key_Minus))
+    assert w.zoom_factor() < z1, "Ctrl+minus should zoom out"
 
 
 def test_rotation_shifts_the_visible_window(qapp) -> None:
@@ -455,3 +485,32 @@ def test_double_click_resets_view(qapp) -> None:
     assert w.rotation() == 0.0
     assert not w.is_rotating()
     assert w._sequence_visible() == 100  # back to the full-plasmid overview
+
+
+def test_paint_trapeze_bases_and_codon_alignment(qapp) -> None:
+    """The map paints (trapeze bases + codon-aligned protein) at various zoom levels."""
+    from primut.core.plasmid_map import PlasmidFeature
+
+    # A plasmid with a CDS whose protein can be shown codon-aligned with the DNA.
+    cds = "ATG" + "GAA" * 8 + "TAA"  # 30 bp → 8 codons (M + 8×E + stop → 9 residues)
+    backbone = "ACGT" * 30
+    seq = backbone[:20] + cds + backbone[20 + 30 :]
+    feature = PlasmidFeature(name="gfp", start=20, end=50, feature_type="CDS", strand=1, location="21..50")
+    plasmid = Plasmid(name="PG", sequence=seq, is_circular=True, features=[feature])
+    w = PlasmidMapWidget()
+    w.set_plasmid(plasmid)
+    w.set_show_bases(True)
+    w.set_selected_gene(20, 50, "#4CAF50", "gfp")
+    w.set_gene_protein("MEEEEEEEE")  # 9 residues (M + 8×E)
+    w.resize(400, 400)
+    qapp.processEvents()
+    # Paint at the overview and fully zoomed in (the trapeze + codon paths must not crash).
+    pixmap_overview = w.grab()
+    assert pixmap_overview is not None
+    assert not pixmap_overview.isNull()
+    w._zoom = PlasmidMapWidget._MAX_ZOOM
+    w._rotating = True
+    qapp.processEvents()
+    pixmap_zoomed = w.grab()
+    assert pixmap_zoomed is not None
+    assert not pixmap_zoomed.isNull()

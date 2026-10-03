@@ -16,16 +16,20 @@ and the alignment read with a consistent colour language.
 
 The widget is interactive:
 
-- **Scroll wheel** first zooms the map in/out, then rotates it. Zooming magnifies
-  the *periphery* of the circle — the ring band spreads radially, the DNA and
-  protein letters grow, and once zoomed in enough a contiguous, readable window
-  of the sequence fills the circle. When the sequence is readable (fully zoomed
-  in), further scrolling **rotates the plasmid** clockwise (scroll up) or
-  counter-clockwise (scroll down) so you can scroll through and read the whole
-  sequence.
+- **Scroll wheel** rotates the plasmid — clockwise (scroll up) or counter-
+  clockwise (scroll down) — so you can spin the map around to read the sequence.
+- **Shift + scroll wheel** (or **Ctrl +** / **Ctrl -**) zooms the *periphery* of
+  the circle in/out: the ring band spreads radially, the DNA and protein letters
+  grow, and once zoomed in enough a contiguous, readable window of the sequence
+  fills the circle.
 - **Click** on (or near) the rings sets the insertion position at that angle
   and emits :attr:`position_selected` with the 0-based sequence position.
 - **Double-click** resets the view (zoom back to the overview, rotation to zero).
+
+The DNA bases are drawn as small **trapezoids** oriented along the circle (their
+long edge follows the ring's tangent), and each protein amino-acid letter is placed
+directly **under the three codon bases** that encode it, so the protein ring reads
+in frame with the DNA ring.
 
 There is no maintained off-the-shelf *interactive* plasmid-map widget in Python;
 the parsing is delegated to the well-tested Biopython (see
@@ -38,8 +42,19 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QPolygonF,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import QWidget
 
 from primut.gui.alignment_colors import (
@@ -107,6 +122,8 @@ class PlasmidMapWidget(QWidget):
         self._alignment_scheme: AlignmentColorScheme = AlignmentColorScheme.RESIDUE
         self._set_cursor(False)
         self.setMinimumSize(220, 220)
+        # Focus on click/scroll so the Ctrl + / Ctrl - zoom shortcuts reach the widget.
+        self.setFocusPolicy(Qt.FocusPolicy.WheelFocus)
 
     # ------------------------------------------------------------------
     # State
@@ -464,32 +481,54 @@ class PlasmidMapWidget(QWidget):
     # Interaction
     # ------------------------------------------------------------------
 
+    def _step_zoom(self, factor: float) -> None:
+        """Zoom the periphery by ``factor``, clamped to the zoom bounds."""
+        self._zoom = min(self._MAX_ZOOM, max(self._MIN_ZOOM, self._zoom * factor))
+        self._rotating = self._zoom >= self._MAX_ZOOM
+        self.update()
+
+    def _step_rotation(self, degrees: float) -> None:
+        """Rotate the plasmid by ``degrees`` (clockwise positive)."""
+        self._rotation = (self._rotation + degrees) % 360.0
+        self.update()
+
     def wheelEvent(self, event: QWheelEvent) -> None:
         """
-        Zoom the map in/out with the scroll wheel; rotate once the sequence is readable.
+        Rotate the plasmid with the scroll wheel; zoom the periphery with Shift+wheel.
 
-        Scrolling zooms the periphery in (magnifying the DNA/protein sequence) until
-        it is readable (fully zoomed in). Once readable, scrolling rotates the plasmid
-        clockwise (scroll up) or counter-clockwise (scroll down) to scroll through the
-        sequence. Double-click resets the view.
+        Scrolling the wheel (no modifier) rotates the plasmid clockwise (scroll up) or
+        counter-clockwise (scroll down). Holding **Shift** while scrolling zooms the
+        periphery in (scroll up) or out (scroll down). Double-click resets the view.
         """
         if self._plasmid is None:
             return
         steps = event.angleDelta().y()
-        readable = self._zoom >= self._MAX_ZOOM
-        if steps > 0:
-            if readable:
-                self._rotation = (self._rotation + self._ROTATE_STEP) % 360.0
-            else:
-                self._zoom = min(self._MAX_ZOOM, self._zoom * self._ZOOM_STEP)
-        elif steps < 0:
-            if readable:
-                self._rotation = (self._rotation - self._ROTATE_STEP) % 360.0
-            else:
-                self._zoom = max(self._MIN_ZOOM, self._zoom / self._ZOOM_STEP)
-        self._rotating = self._zoom >= self._MAX_ZOOM
-        self.update()
+        if steps == 0:
+            return
+        direction = 1.0 if steps > 0 else -1.0
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self._step_zoom(self._ZOOM_STEP if direction > 0 else 1.0 / self._ZOOM_STEP)
+        else:
+            self._step_rotation(direction * self._ROTATE_STEP)
         event.accept()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """
+        Zoom the periphery with the Ctrl+plus / Ctrl+minus keyboard shortcuts.
+
+        ``Ctrl +`` (or ``Ctrl =``) zooms in; ``Ctrl -`` (or ``Ctrl _``) zooms out.
+        Other keys are passed on to the base class.
+        """
+        if self._plasmid is not None and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            if event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+                self._step_zoom(self._ZOOM_STEP)
+                event.accept()
+                return
+            if event.key() in (Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
+                self._step_zoom(1.0 / self._ZOOM_STEP)
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         """Double-click resets the view (zoom to the overview, rotation to zero)."""
@@ -538,9 +577,20 @@ class PlasmidMapWidget(QWidget):
         # Middle arc: the DNA sequence (one-letter codes).
         if self._show_bases:
             self._paint_sequence_ring(painter, cx, cy, dna_r, self._plasmid.sequence, is_protein=False)
-        # Inner arc: the translated protein sequence (one-letter codes).
+        # Inner arc: the translated protein sequence (one-letter codes). Each amino acid
+        # is placed under its three codon bases (the highlighted gene's start in the DNA).
         if self._gene_protein:
-            self._paint_sequence_ring(painter, cx, cy, protein_r, self._gene_protein, is_protein=True)
+            gene_start = self._selected_gene[0] if self._selected_gene is not None else 0
+            self._paint_sequence_ring(
+                painter,
+                cx,
+                cy,
+                protein_r,
+                self._gene_protein,
+                is_protein=True,
+                dna=self._plasmid.sequence,
+                gene_start=gene_start,
+            )
         self._paint_origin_tick(painter, cx, cy, gene_r)
         if self._insertion is not None:
             self._paint_insertion_marker(painter, cx, cy, gene_r)
@@ -659,18 +709,33 @@ class PlasmidMapWidget(QWidget):
             )
 
     def _paint_sequence_ring(
-        self, painter: QPainter, cx: float, cy: float, radius: float, sequence: str, *, is_protein: bool
+        self,
+        painter: QPainter,
+        cx: float,
+        cy: float,
+        radius: float,
+        sequence: str,
+        *,
+        is_protein: bool,
+        dna: str | None = None,
+        gene_start: int = 0,
     ) -> None:
         """
         Draw a one-letter sequence ring (DNA or protein) at a given radius.
 
-        Each residue is coloured with the alignment colour scheme
-        (:meth:`set_alignment_scheme`) — the nucleotide palette for ``is_protein=False``
-        and the amino-acid palette for ``is_protein=True`` — so the ring uses the same
-        colour language as the variant-alignment view. Letters are decimated (one per
-        ``step`` residues) when the ring is dense so they stay legible and never
-        overlap; the ring always shows a legible subset of the sequence. Position 0 is
-        at the top and the ring runs clockwise.
+        Each residue is drawn as a small **trapezoid** oriented along the circle (its
+        long edge follows the ring's tangent, so the letters read around the ring) and
+        coloured with the alignment colour scheme (:meth:`set_alignment_scheme`) — the
+        nucleotide palette for ``is_protein=False`` and the amino-acid palette for
+        ``is_protein=True`` — so the ring uses the same colour language as the
+        variant-alignment view. Letters are decimated (one per ``step`` residues) when
+        the ring is dense so they stay legible and never overlap. Position 0 is at the
+        top and the ring runs clockwise.
+
+        For the protein ring (``is_protein=True``) with ``dna`` and ``gene_start``
+        given, each amino-acid letter is placed **under the three codon bases** that
+        encode it: amino-acid ``i`` sits at the DNA position ``gene_start + 3*i + 1.5``
+        (the centre of its codon), so the protein ring reads in frame with the DNA ring.
 
         :param painter: the target painter.
         :param cx: circle centre x.
@@ -679,6 +744,8 @@ class PlasmidMapWidget(QWidget):
         :param sequence: the one-letter sequence to render.
         :param is_protein: whether the sequence is a protein (amino-acid palette) or
             a nucleotide sequence (base palette).
+        :param dna: the full plasmid DNA (only used for protein codon alignment).
+        :param gene_start: the 0-based DNA start of the highlighted gene (protein only).
         """
         length = len(sequence)
         if length == 0 or radius <= 0:
@@ -695,29 +762,56 @@ class PlasmidMapWidget(QWidget):
         # Minimum pixels between two drawn letters so they never overlap.
         min_spacing_px = max(8.0, letter_px + 2.0)
         step = max(1, int(min_spacing_px / per_res_px)) if per_res_px > 0 else visible
-        box = max(letter_px + 2, min(int(per_res_px * step), int(min_spacing_px + 2)))
+        # Trapezoid dimensions: a radial height that fits the letter, and a tangent
+        # width that fits the letter and never overlaps its neighbours.
+        height = max(letter_px + 4, 10)
+        width = max(letter_px + 4, min(int(per_res_px * step) - 2, int(min_spacing_px + 2)))
+        dtheta = (width / 2.0) / radius
+        r_out = radius + height / 2.0
+        r_in = radius - height / 2.0
         font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         font.setPixelSize(letter_px)
         if is_protein:
             font.setBold(True)
         painter.setFont(font)
         scheme = self._alignment_scheme
+        plasmid_len = self._plasmid.length if self._plasmid else 0
+        codon_align = is_protein and dna is not None and plasmid_len > 0
         # Draw the window's residues (window_start .. +visible), decimated by `step` so
         # they never overlap; slot i sits at angle i/visible around the circle.
         for i in range(0, visible, step):
             residue = sequence[(window_start + i) % length]
             bg = get_alignment_color(residue, scheme, is_protein=is_protein)
             fg = alignment_text_color(residue, scheme, is_protein=is_protein)
-            angle = i / visible * 2.0 * math.pi
-            x = int(cx + radius * math.sin(angle) - box / 2)
-            y = int(cy - radius * math.cos(angle) - box / 2)
-            # A small coloured cell (the residue's alignment colour) with the one-letter
-            # code on top — the same colour language as the variant-alignment view.
+            if codon_align:
+                # Amino-acid i is encoded by DNA bases [gene_start+3i, +3i+1, +3i+2];
+                # centre the letter under the codon (position gene_start + 3i + 1.5).
+                dna_pos = (gene_start + 3 * i + 1.5) % plasmid_len
+                angle = self._position_to_angle(dna_pos, plasmid_len, self._sequence_visible())
+            else:
+                angle = i / visible * 2.0 * math.pi
+            centre = QPointF(cx + radius * math.sin(angle), cy - radius * math.cos(angle))
+            a_l = angle - dtheta
+            a_r = angle + dtheta
+            poly = QPolygonF(
+                [
+                    QPointF(cx + r_out * math.sin(a_l), cy - r_out * math.cos(a_l)),
+                    QPointF(cx + r_out * math.sin(a_r), cy - r_out * math.cos(a_r)),
+                    QPointF(cx + r_in * math.sin(a_r), cy - r_in * math.cos(a_r)),
+                    QPointF(cx + r_in * math.sin(a_l), cy - r_in * math.cos(a_l)),
+                ]
+            )
+            # A small coloured trapezoid (the residue's alignment colour) with the
+            # one-letter code on top — the same colour language as the alignment view.
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(bg))
-            painter.drawRoundedRect(x, y, box, box, 2.0, 2.0)
+            painter.drawPolygon(poly)
             painter.setPen(QColor(fg))
-            painter.drawText(x, y, box, box, Qt.AlignmentFlag.AlignCenter, residue)
+            painter.drawText(
+                QRectF(centre.x() - width / 2, centre.y() - height / 2, width, height),
+                Qt.AlignmentFlag.AlignCenter,
+                residue,
+            )
 
     def _paint_inserted_gene(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
         """Draw the inserted gene as a coloured arc with a label (result mode)."""
