@@ -1741,6 +1741,38 @@ def test_databank_detail_view_layout_expands(app_instance, qapp, template_dna) -
     assert db._variant_list_frame.height() > 80
 
 
+def test_databank_alignment_scrolls_horizontally(app_instance, qapp) -> None:
+    """A sequence wider than the page scrolls left/right in the alignment views."""
+    from primut.gui.pages.databank_page import DatabankPage
+    from primut.io import databank_io
+
+    # A long gene (~300 residues) so the alignment grid is wider than the view.
+    long_dna = "ATG" + ("GAA" * 299) + "TAA"
+    for i in range(2):
+        databank_io.add_variant(
+            app_instance.engine, f"S-0{i + 1}", "E100K", dna=long_dna, variant_base_label="Scroll", project="Scroll"
+        )
+    db = app_instance._page("DatabankPage")
+    assert isinstance(db, DatabankPage)
+    app_instance.show()
+    app_instance.show_frame("DatabankPage")
+    app_instance.resize(1100, 800)
+    qapp.processEvents()
+    db._show_project("Scroll")
+    qapp.processEvents()
+    # The main alignment is wider than its view and offers a horizontal scrollbar.
+    assert db._alignment.sizeHint().width() > db._alignment_scroll.size().width()
+    assert db._alignment_scroll.horizontalScrollBar().maximum() > 0
+    # The Protein view alignment (in the view stack) scrolls horizontally too.
+    db._set_view("protein")
+    qapp.processEvents()
+    assert db._view_list_frame.horizontalScrollBar().maximum() > 0
+    # Back to the Variants list: the list fills the area (no forced alignment size).
+    db._set_view("variants")
+    qapp.processEvents()
+    assert db._view_stack.currentWidget() is db._view_list
+
+
 def test_databank_project_table_columns_and_open(app_instance, qapp, template_dna) -> None:
     """The project table shows source + updated columns; a row click opens the project."""
     from primut.io import databank_io

@@ -1155,6 +1155,7 @@ The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_m
    - **Variant management** for the project: search by label / mutation count, Select/Deselect All, Delete Selection (with undo), Print Labels, Add Variants, Edit Variants, **Correct mutations** (opens the correction workflow, spec §5.4); modified/repair highlighting (border + badge, not colour alone — spec §5A.3).
 - `apply_alignment_scheme(scheme)` re-colours the visible alignment (called by `app.apply_alignment_scheme` when the Settings tab changes).
 - **Reactive detail layout.** The detail view fills the page without scrolling: the view-selector area, the alignment, and the variant-management list each carry a minimum height and a stretch factor, so they share the available space proportionally and reflow as the window is resized (the detail frame gets the largest share; the alignment and variant list split the rest).
+- **2-D alignment scrolling.** The alignment scroll areas use `widgetResizable=False` so the `AlignmentView` keeps its full-grid `sizeHint` and the scrollbars appear when the sequence is wider/taller than the view. Because a `QScrollArea` sizes its widget to the sizeHint only once, the page re-fits the widget after every grid change (`set_alignment`, and the DNA/Protein toggle, which changes the grid width 3×) via `_fit_alignment`; the selectable-views alignment re-sizes its `QStackedWidget` (the scroll area's widget) to the grid-wide sizeHint after loading.
 
 ### 6.7 `src/primut/gui/pages/wt_protein_page.py`
 

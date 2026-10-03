@@ -199,7 +199,10 @@ class DatabankPage(ScrollableFrame):
         self._alignment.row_double_clicked.connect(self._on_row_double_clicked)
         self._alignment_scroll = QScrollArea()
         self._alignment_scroll.setWidget(self._alignment)
-        self._alignment_scroll.setWidgetResizable(True)
+        # widgetResizable=False so the alignment keeps its full-grid sizeHint and the
+        # scroll area provides 2-D scrolling when the sequence is wider/taller than
+        # the view (True would force the grid to the viewport and clip it).
+        self._alignment_scroll.setWidgetResizable(False)
         from primut.gui.theme import scale_factor
 
         self._alignment_scroll.setMinimumHeight(round(100 * scale_factor()))
@@ -286,6 +289,7 @@ class DatabankPage(ScrollableFrame):
             self._app.active_palette,
             dna_rows=dna_rows,
         )
+        self._fit_alignment(self._alignment)
         # Reset the toggle to the default (protein) and reflect DNA availability.
         self._dna_toggle.setChecked(False)
         self._dna_toggle.setEnabled(self._alignment.dna_available())
@@ -307,6 +311,22 @@ class DatabankPage(ScrollableFrame):
         else:
             self._alignment.set_mode("protein")
             self._dna_toggle.setText("DNA")
+        # The DNA grid is 3x the protein width, so re-fit the scroll area.
+        self._fit_alignment(self._alignment)
+
+    def _fit_alignment(self, view: AlignmentView) -> None:
+        """
+        Resize an alignment to its full grid so its scroll area can scroll both ways.
+
+        A ``QScrollArea`` with ``widgetResizable=False`` sizes the widget to its
+        sizeHint only once; when the alignment's data or mode changes the grid (and
+        hence the sizeHint) changes, so the widget must be re-sized explicitly or it
+        keeps its stale (often empty-grid) size and the scrollbars never appear.
+
+        :param view: the alignment to re-fit to its grid.
+        :return: None.
+        """
+        view.resize(view.sizeHint())
 
     # ------------------------------------------------------------------
     # Selectable views: variants / protein / dna + export
@@ -376,6 +396,10 @@ class DatabankPage(ScrollableFrame):
         rows = self._view_data()
         self._view_rows = rows
         self._view_sequences = {}
+        # The Variants list fills the view area (widgetResizable=True); the Protein /
+        # DNA / Plasmid alignment keeps its full-grid size so the scroll area can
+        # scroll both directions (widgetResizable=False).
+        self._view_list_frame.setWidgetResizable(self._view == "variants")
         if self._current_project is None:
             self._view_list.clear()
             self._export_button.setEnabled(False)
@@ -405,6 +429,9 @@ class DatabankPage(ScrollableFrame):
                 self._current_alignment_scheme(),
                 self._app.active_palette,
             )
+            # With widgetResizable=False the scroll area uses the stack's current size,
+            # so re-size the stack to its (now grid-wide) sizeHint to enable scrolling.
+            self._view_stack.resize(self._view_stack.sizeHint())
         self._export_button.setEnabled(bool(rows))
 
     def _selected_view_labels(self) -> list[str]:
