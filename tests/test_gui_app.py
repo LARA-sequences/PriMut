@@ -517,6 +517,37 @@ def test_input_page_path_i_select_gene_and_done_saves_wt(app_instance, qapp) -> 
     assert "TESTPROJ_gfp" in page._status_label.text()
 
 
+def test_input_page_path_i_done_tracks_variants_in_databank(app_instance, qapp) -> None:
+    """Path I Done commits the variant base and tracks the target-mutation variants in the databank."""
+    from primut.gui.pages.input_page import InputPage
+    from primut.io import databank_io
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._plasmid = _test_plasmid_with_gene()
+    page._path1_plasmid_map.set_plasmid(page._plasmid)
+    page._populate_path1_gene_combo()
+    qapp.processEvents()
+    page._path1_gene_combo.setCurrentIndex(0)  # select the gfp gene
+    qapp.processEvents()
+    page._project_edit.setText("TESTPROJ")
+    # The target-mutation variants the user wants to create, entered before Done.
+    page._mutations_box.set_content("E3K,E4A\nK5R")
+    page._path1_done()
+    qapp.processEvents()
+    # The variants are tracked in the databank, named to include the gene (GFP, sanitised).
+    bank = databank_io.load_databank(app_instance.engine)
+    gfp = {label: mutations for label, mutations in bank.items() if label.startswith("GFP-")}
+    assert gfp.get("GFP-01") == "E3K,E4A"
+    assert gfp.get("GFP-02") == "K5R"
+    # Re-pressing Done is idempotent (no duplicate variants).
+    page._path1_done()
+    qapp.processEvents()
+    bank2 = databank_io.load_databank(app_instance.engine)
+    gfp2 = {label for label in bank2 if label.startswith("GFP-")}
+    assert gfp2 == {"GFP-01", "GFP-02"}
+
+
 def test_input_page_paths_i_ii_mutually_exclusive(app_instance, qapp) -> None:
     """Setting the base via one path records it; the other path's action is independent."""
     from primut.gui.pages.input_page import InputPage

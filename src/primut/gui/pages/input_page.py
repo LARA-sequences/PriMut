@@ -909,12 +909,18 @@ class InputPage(ScrollableFrame):
             variant_base_io.add_variant_base_sequence(
                 self._app.engine, variant_base_name, cds, protein=self._path1_selected_protein or None
             )
-        # Feed the CDS into the Variant base box so the variant designer works on it.
-        self._apply_sequence(cds, source=f"plasmid gene {feature.name}")
+        # Feed the CDS into the Variant base box so the variant designer works on it,
+        # naming the sequence after the gene so the variants committed below are labelled
+        # to include it.
+        self._apply_sequence(cds, source=f"plasmid gene {feature.name}", new_sequence_name=feature.name)
+        # Now that the variant base is set, keep the target-mutation variants in the box
+        # in sync with the databank (idempotent; a no-op when the box is empty).
+        variants_stored = self._commit_variants()
         self._set_base_status("I", f"gene {feature.name!r} ({len(cds)} bp) saved as variant base {variant_base_name!r}")
+        variant_note = f" {variants_stored} variant(s) tracked in the databank." if variants_stored else ""
         status_text = (
             f"Variant base set: gene {feature.name!r} ({len(cds)} bp) "
-            f"saved as variant base {variant_base_name!r} for project {project!r}."
+            f"saved as variant base {variant_base_name!r} for project {project!r}.{variant_note}"
         )
         self._status_label.setText(status_text)
         self._app.status(f"Variant base (gene {feature.name!r}) saved.")
