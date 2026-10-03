@@ -125,13 +125,26 @@ class InputPage(ScrollableFrame):
         self._base_button_group.idClicked.connect(self._on_base_path_button)
         self._base_button_group.button(0).setChecked(True)  # default: Path I
         layout.addWidget(base_buttons)
-        layout.addWidget(self._base_pages)
+        # The variant-base pages fill the space while a route is being processed (the
+        # post-base panel below is hidden then); they keep their natural size once the
+        # base is set and the post-base panel is shown.
+        layout.addWidget(self._base_pages, 1)
+
+        # Post-base panel: everything below the variant-base pages (base status, sequence
+        # view, target mutations, parameters, saved workflows, and actions). While a
+        # variant-base route is being processed this panel is hidden so the route gets a
+        # dedicated view; once the route sets the base it is shown again (the New Project
+        # view). Toggled by _on_base_path_button / _set_base_status.
+        self._post_base_panel = QWidget()
+        post_base_layout = QVBoxLayout(self._post_base_panel)
+        post_base_layout.setContentsMargins(0, 0, 0, 0)
+        post_base_layout.setSpacing(6)
 
         # Variant-base status indicator: shown once a path has set the base.
         self._base_status_label = QLabel("")
         self._base_status_label.setStyleSheet(f"color: {palette.fg_secondary};")
         self._base_status_label.setWordWrap(True)
-        layout.addWidget(self._base_status_label)
+        post_base_layout.addWidget(self._base_status_label)
 
         # Refresh the saved-sequence list (Path II) and the Variant base-dependent gating.
         self._refresh_db_sequences()
@@ -143,7 +156,7 @@ class InputPage(ScrollableFrame):
         self._sequence_view.set_scheme(str(self._app.config_manager.get_config().residue_color_scheme))
         self._sequence_view.mutation_selected.connect(self._on_mutation_selected)
         self._sequence_view.hide()
-        layout.addWidget(self._sequence_view)
+        post_base_layout.addWidget(self._sequence_view)
 
         # Mutations: one variant per line, comma-separated within a variant.
         mut_header = QWidget()
@@ -158,10 +171,10 @@ class InputPage(ScrollableFrame):
         new_variant_btn.setToolTip("Add a new (empty) variant line for another set of mutations")
         new_variant_btn.clicked.connect(self._add_variant_line)
         mut_header_layout.addWidget(new_variant_btn)
-        layout.addWidget(mut_header)
+        post_base_layout.addWidget(mut_header)
         self._mutations_box = PlaceholderTextEdit(placeholder="N123G,L58A\nK2N")
         self._mutations_box.setFixedHeight(round(120 * s))
-        layout.addWidget(self._mutations_box)
+        post_base_layout.addWidget(self._mutations_box)
 
         # Parameters
         params = QWidget()
@@ -199,7 +212,7 @@ class InputPage(ScrollableFrame):
 
         self._skip_databank_check = QCheckBox("Skip variant databank (build from Variant base)")
         grid.addWidget(self._skip_databank_check, 5, 0, 1, 2)
-        layout.addWidget(params)
+        post_base_layout.addWidget(params)
 
         # Saved workflows: recall a previously-run workflow (inputs + protocol).
         saved = QWidget()
@@ -227,7 +240,7 @@ class InputPage(ScrollableFrame):
         refresh_wf_btn.setToolTip("Reload the list of saved workflows")
         refresh_wf_btn.clicked.connect(self._refresh_workflows)
         saved_layout.addWidget(refresh_wf_btn)
-        layout.addWidget(saved)
+        post_base_layout.addWidget(saved)
         self._refresh_workflows()
 
         # Actions
@@ -246,8 +259,11 @@ class InputPage(ScrollableFrame):
         actions_layout.addWidget(undo_button)
         self._status_label.setStyleSheet(f"color: {palette.fg};")
         actions_layout.addWidget(self._status_label)
-        layout.addWidget(actions)
-        layout.addStretch(1)
+        post_base_layout.addWidget(actions)
+        post_base_layout.addStretch(1)
+
+        # The post-base panel keeps its natural size below the variant-base pages.
+        layout.addWidget(self._post_base_panel)
 
     def showEvent(self, event: Any) -> None:
         """
@@ -716,15 +732,22 @@ class InputPage(ScrollableFrame):
         self._variant_base_path = path
         self._base_status_label.setText(f"✓ Variant base set via path {path} — {text}. Add variants below.")
         self._base_status_label.show()
+        # The route is done: return to the New Project view (show the post-base panel).
+        self._post_base_panel.show()
 
     def _on_base_path_button(self, button_id: int) -> None:
         """
         Open the variant-base page selected by the mutually exclusive button group.
 
+        Selecting a route opens it as a dedicated view: the post-base panel (target
+        mutations, parameters, actions) is hidden while the route is processed, and is
+        restored by :meth:`_set_base_status` once the route sets the variant base.
+
         :param button_id: the id (page index) of the clicked button.
         :return: None.
         """
         self._base_pages.setCurrentIndex(button_id)
+        self._post_base_panel.hide()
 
     def base_path_titles(self) -> list[str]:
         """Return the labels of the three variant-base pages, in order."""

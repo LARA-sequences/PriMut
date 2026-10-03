@@ -548,6 +548,24 @@ def test_input_page_path_i_done_tracks_variants_in_databank(app_instance, qapp) 
     assert gfp2 == {"GFP-01", "GFP-02"}
 
 
+def test_input_page_route_dedicated_view(app_instance, qapp) -> None:
+    """Selecting a route opens it as a dedicated view; setting the base returns to the New Project view."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    # The New Project view is shown by default (the post-base panel is visible).
+    assert not page._post_base_panel.isHidden()
+    # Selecting a route opens its dedicated view (the post-base panel is hidden).
+    page._on_base_path_button(0)
+    qapp.processEvents()
+    assert page._post_base_panel.isHidden()
+    # Setting the variant base returns to the New Project view (post-base panel shown).
+    page._set_base_status("I", "gene set")
+    qapp.processEvents()
+    assert not page._post_base_panel.isHidden()
+
+
 def test_input_page_paths_i_ii_mutually_exclusive(app_instance, qapp) -> None:
     """Setting the base via one path records it; the other path's action is independent."""
     from primut.gui.pages.input_page import InputPage
