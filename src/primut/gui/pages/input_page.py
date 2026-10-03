@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
-    QTabWidget,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -97,17 +98,36 @@ class InputPage(ScrollableFrame):
 
         s = scale_factor()
         # ------------------------------------------------------------------
-        # New Project wizard: the variant base (Variant base) is created via one of three
-        # paths. Paths I and II are complementary (only one may set the base);
-        # path III (the mutation extractor) is independent.
+        # New Project wizard: the variant base (Variant base) is created on one of three
+        # separate pages, opened by a mutually exclusive button group. Paths I and II are
+        # complementary (only one may set the base); path III (the mutation extractor) is
+        # independent. Once a variant base is selected, the variant-generation (mutations)
+        # and sequence widgets below are used as before.
         # ------------------------------------------------------------------
-        self._base_tabs = QTabWidget()
-        self._base_tabs.addTab(self._build_path_i_tab(palette, s), "1 · Plasmid + gene")
-        self._base_tabs.addTab(self._build_path_ii_tab(palette, s), "2 · From Database")
-        self._base_tabs.addTab(self._build_path_iii_tab(palette, s), "3 · Mutation extractor")
-        layout.addWidget(self._base_tabs)
+        self._base_pages = QStackedWidget()
+        self._base_pages.addWidget(self._build_path_i_page(palette, s))  # index 0
+        self._base_pages.addWidget(self._build_path_ii_page(palette, s))  # index 1
+        self._base_pages.addWidget(self._build_path_iii_page(palette, s))  # index 2
+        self._base_button_group = QButtonGroup(self)
+        self._base_button_group.setExclusive(True)
+        base_buttons = QWidget()
+        base_buttons_layout = QHBoxLayout(base_buttons)
+        base_buttons_layout.setContentsMargins(0, 0, 0, 4)
+        base_buttons_layout.setSpacing(6)
+        for index, label in enumerate(("1 · Plasmid + gene", "2 · From Database", "3 · Mutation extractor")):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(f"Open the {label} variant-base page")
+            self._base_button_group.addButton(button, index)
+            base_buttons_layout.addWidget(button)
+        base_buttons_layout.addStretch(1)
+        self._base_button_group.idClicked.connect(self._on_base_path_button)
+        self._base_button_group.button(0).setChecked(True)  # default: Path I
+        layout.addWidget(base_buttons)
+        layout.addWidget(self._base_pages)
 
-        # Variant-base status indicator: shown once Path I or II has set the base.
+        # Variant-base status indicator: shown once a path has set the base.
         self._base_status_label = QLabel("")
         self._base_status_label.setStyleSheet(f"color: {palette.fg_secondary};")
         self._base_status_label.setWordWrap(True)
@@ -253,7 +273,7 @@ class InputPage(ScrollableFrame):
     # New Project wizard: the three variant-base tabs
     # ------------------------------------------------------------------
 
-    def _build_path_i_tab(self, palette: Any, s: float) -> QWidget:
+    def _build_path_i_page(self, palette: Any, s: float) -> QWidget:
         """
         Build Path I: a full-screen, scalable plasmid map for a plasmid with a gene.
 
@@ -262,7 +282,7 @@ class InputPage(ScrollableFrame):
 
         :param palette: the active colour palette.
         :param s: the UI scale factor.
-        :return: the tab widget.
+        :return: the Path I page widget.
         """
         tab = QWidget()
         lay = QVBoxLayout(tab)
@@ -374,7 +394,7 @@ class InputPage(ScrollableFrame):
         lay.addWidget(action_row)
         return tab
 
-    def _build_path_ii_tab(self, palette: Any, s: float) -> QWidget:
+    def _build_path_ii_page(self, palette: Any, s: float) -> QWidget:
         """
         Build Path II ("From Database"): start from a variant base in a database.
 
@@ -393,7 +413,7 @@ class InputPage(ScrollableFrame):
 
         :param palette: the active colour palette.
         :param s: the UI scale factor.
-        :return: the tab widget.
+        :return: the Path II page widget.
         """
         tab = QWidget()
         lay = QVBoxLayout(tab)
@@ -488,7 +508,7 @@ class InputPage(ScrollableFrame):
         lay.addStretch(1)
         return tab
 
-    def _build_path_iii_tab(self, palette: Any, s: float) -> QWidget:
+    def _build_path_iii_page(self, palette: Any, s: float) -> QWidget:
         """
         Build Path III: the mutation extractor.
 
@@ -502,7 +522,7 @@ class InputPage(ScrollableFrame):
 
         :param palette: the active colour palette.
         :param s: the UI scale factor.
-        :return: the tab widget.
+        :return: the Path III page widget.
         """
         tab = QWidget()
         lay = QVBoxLayout(tab)
@@ -696,6 +716,39 @@ class InputPage(ScrollableFrame):
         self._variant_base_path = path
         self._base_status_label.setText(f"✓ Variant base set via path {path} — {text}. Add variants below.")
         self._base_status_label.show()
+
+    def _on_base_path_button(self, button_id: int) -> None:
+        """
+        Open the variant-base page selected by the mutually exclusive button group.
+
+        :param button_id: the id (page index) of the clicked button.
+        :return: None.
+        """
+        self._base_pages.setCurrentIndex(button_id)
+
+    def base_path_titles(self) -> list[str]:
+        """Return the labels of the three variant-base pages, in order."""
+        titles = []
+        for index in range(self._base_pages.count()):
+            button = self._base_button_group.button(index)
+            titles.append(button.text() if button is not None else "")
+        return titles
+
+    def set_base_path(self, index: int) -> None:
+        """
+        Open the variant-base page at ``index`` and check its button.
+
+        :param index: the page index (0, 1, or 2).
+        :return: None.
+        """
+        self._base_pages.setCurrentIndex(index)
+        button = self._base_button_group.button(index)
+        if button is not None:
+            button.setChecked(True)
+
+    def base_path_index(self) -> int:
+        """Return the index of the currently open variant-base page."""
+        return self._base_pages.currentIndex()
 
     # ------------------------------------------------------------------
     # Path I: plasmid + gene selection → commit the variant base (gene CDS)

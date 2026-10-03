@@ -327,22 +327,44 @@ def test_input_page_insertion_position_recorded(app_instance, qapp) -> None:
     assert page._plasmid_insertion_ready()
 
 
-def test_input_page_has_three_wizard_tabs(app_instance, qapp) -> None:
-    """The New Project page exposes the three variant-base tabs (I, II, III)."""
-    from PySide6.QtWidgets import QTabWidget
-
+def test_input_page_has_three_wizard_pages(app_instance, qapp) -> None:
+    """The New Project page exposes the three variant-base pages (I, II, III)."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    assert page._base_tabs is not None
-    tabs = [page._base_tabs.tabText(i) for i in range(page._base_tabs.count())]
-    assert tabs == ["1 · Plasmid + gene", "2 · From Database", "3 · Mutation extractor"]
+    assert page._base_pages is not None
+    assert page._base_button_group is not None
+    titles = page.base_path_titles()
+    assert titles == ["1 · Plasmid + gene", "2 · From Database", "3 · Mutation extractor"]
     # The path I full-screen map and the path II "From Database" selector exist.
     assert page._path1_plasmid_map is not None
     assert page._path1_done_btn is not None
     assert page._db_sequences_combo is not None
-    del QTabWidget
+
+
+def test_input_page_base_path_button_group_is_exclusive(app_instance, qapp) -> None:
+    """The variant-base pages are opened by a mutually exclusive button group."""
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    group = page._base_button_group
+    assert group.exclusive()
+    buttons = [group.button(i) for i in range(3)]
+    assert all(b is not None and b.isCheckable() for b in buttons)
+    # Default: Path I is open and its button is checked.
+    assert page.base_path_index() == 0
+    assert buttons[0].isChecked()
+    # Opening Path III checks its button and unchecks the others (mutual exclusivity).
+    page.set_base_path(2)
+    qapp.processEvents()
+    assert page.base_path_index() == 2
+    assert buttons[2].isChecked()
+    assert not buttons[0].isChecked()
+    assert not buttons[1].isChecked()
+    # The corresponding page widget is the one shown.
+    assert page._base_pages.currentWidget() is page._base_pages.widget(2)
 
 
 def test_input_page_path_ii_is_from_database_selector(app_instance, qapp) -> None:
@@ -351,8 +373,8 @@ def test_input_page_path_ii_is_from_database_selector(app_instance, qapp) -> Non
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # The "From Database" tab (index 1) shows the stored-sequence selector.
-    assert page._base_tabs.tabText(1) == "2 · From Database"
+    # The "From Database" page (index 1) shows the stored-sequence selector.
+    assert page.base_path_titles()[1] == "2 · From Database"
     assert page._db_sequences_combo is not None
     # The raw-sequence box is page-level state (hidden); the loaded sequence is shown
     # in the shared sequence view. The PDB / UniProt / UniParc fetch fields are visible.
@@ -360,10 +382,10 @@ def test_input_page_path_ii_is_from_database_selector(app_instance, qapp) -> Non
     assert page._pdb_edit is not None
     assert page._uniprot_edit is not None
     assert page._uniparc_edit is not None
-    # Switching to the tab reveals the selector and the fetch fields.
-    page._base_tabs.setCurrentIndex(1)
+    # Opening the page reveals the selector and the fetch fields.
+    page.set_base_path(1)
     qapp.processEvents()
-    current = page._base_tabs.currentWidget()
+    current = page._base_pages.currentWidget()
     assert page._db_sequences_combo.isVisibleTo(current)
     assert page._pdb_edit.isVisibleTo(current)
     assert page._uniprot_edit.isVisibleTo(current)
@@ -554,7 +576,7 @@ def test_input_page_path_iii_has_plasmid_and_locate_controls(app_instance, qapp)
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    assert page._base_tabs.tabText(2) == "3 · Mutation extractor"
+    assert page.base_path_titles()[2] == "3 · Mutation extractor"
     # The plasmid map upload and the Locate control exist.
     assert page._path3_plasmid_edit is not None
     assert page._path3_locate_btn is not None
@@ -598,7 +620,7 @@ def test_input_page_path_iii_locate_gene_arms_flanks(app_instance, qapp) -> None
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    page._base_tabs.setCurrentIndex(2)
+    page.set_base_path(2)
     page._plasmid = _test_plasmid_with_gene()  # CDS at 0-based 20..50 (M + 8×E)
     page._extract_variant_base_box.set_content("M" + "E" * 8)
     page._refresh_extract_sequences()
@@ -628,7 +650,7 @@ def test_input_page_path_iii_locate_uses_flanks_for_end_proximal_primers(app_ins
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    page._base_tabs.setCurrentIndex(2)
+    page.set_base_path(2)
     page._plasmid = _test_plasmid_with_gene()
     page._extract_variant_base_box.set_content("M" + "E" * 8)
     page._refresh_extract_sequences()
@@ -670,7 +692,7 @@ def test_input_page_path_iii_extract_and_add_multi_variant(app_instance, qapp, t
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    page._base_tabs.setCurrentIndex(2)
+    page.set_base_path(2)
     # Variant base: M + 8×E (a run of E's makes single-residue changes easy to see).
     base = "M" + "E" * 8
     page._extract_variant_base_box.set_content(base)
