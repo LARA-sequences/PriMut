@@ -16,20 +16,26 @@ and the alignment read with a consistent colour language.
 
 The widget is interactive:
 
-- **Scroll wheel** zooms the map in/out. Zoom magnifies the *ring band* (the
-  arcs spread radially and their letters grow), so the arcs always stay in view
-  — the view never collapses into the centre of the circle.
+- **Scroll wheel** first zooms the map in/out, then rotates it. Zooming magnifies
+  the *periphery* of the circle — the ring band spreads radially, the DNA and
+  protein letters grow, and once zoomed in enough a contiguous, readable window
+  of the sequence fills the circle. When the sequence is readable (fully zoomed
+  in), further scrolling **rotates the plasmid** clockwise (scroll up) or
+  counter-clockwise (scroll down) so you can scroll through and read the whole
+  sequence.
 - **Click** on (or near) the rings sets the insertion position at that angle
   and emits :attr:`position_selected` with the 0-based sequence position.
+- **Double-click** resets the view (zoom back to the overview, rotation to zero).
 
 There is no maintained off-the-shelf *interactive* plasmid-map widget in Python;
 the parsing is delegated to the well-tested Biopython (see
-:mod:`primut.core.plasmid_map`), and this widget provides the zoom + click
-interaction on top of it.
+:mod:`primut.core.plasmid_map`), and this widget provides the zoom, rotation and
+click interaction on top of it.
 """
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, Qt, Signal
@@ -71,6 +77,10 @@ class PlasmidMapWidget(QWidget):
     _MIN_ZOOM = 0.6
     _MAX_ZOOM = 6.0
     _ZOOM_STEP = 1.2
+    #: Degrees the plasmid rotates per wheel tick once the sequence is readable.
+    _ROTATE_STEP = 12.0
+    #: The DNA/protein letters are legible once they reach this many pixels.
+    _READABLE_LETTER_PX = 14
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """
@@ -81,6 +91,10 @@ class PlasmidMapWidget(QWidget):
         super().__init__(parent)
         self._plasmid: Plasmid | None = None
         self._zoom: float = 1.0
+        # Clockwise-from-top rotation of the map (degrees); 0 = no rotation.
+        self._rotation: float = 0.0
+        # True once fully zoomed in (sequence readable); the wheel then rotates.
+        self._rotating: bool = False
         self._insertion: int | None = None
         self._show_bases: bool = False  # draw the DNA (nucleotide) ring letters
         # Result mode: the inserted gene, as (start, end, colour, label) 0-based bounds.
@@ -107,6 +121,8 @@ class PlasmidMapWidget(QWidget):
         self._plasmid = plasmid
         self._insertion = None
         self._zoom = 1.0
+        self._rotation = 0.0
+        self._rotating = False
         self._inserted_gene = None
         self._selected_gene = None
         self._gene_protein = ""
@@ -133,6 +149,30 @@ class PlasmidMapWidget(QWidget):
     def zoom_factor(self) -> float:
         """Return the current zoom factor."""
         return self._zoom
+
+    def rotation(self) -> float:
+        """Return the current map rotation in degrees (clockwise from the top)."""
+        return self._rotation
+
+    def set_rotation(self, degrees: float) -> None:
+        """
+        Set the map rotation in degrees (clockwise from the top).
+
+        :param degrees: the rotation in degrees (any value; wrapped to ``0..360``).
+        """
+        self._rotation = degrees % 360.0
+        self.update()
+
+    def is_rotating(self) -> bool:
+        """Return whether the map is in rotation mode (fully zoomed in, sequence readable)."""
+        return self._rotating
+
+    def reset_view(self) -> None:
+        """Reset the view to the overview (zoom back to 1, rotation to zero)."""
+        self._zoom = 1.0
+        self._rotation = 0.0
+        self._rotating = False
+        self.update()
 
     def show_bases(self) -> bool:
         """Return whether the nucleotide letters + every-10th numbers are drawn."""
@@ -274,25 +314,105 @@ class PlasmidMapWidget(QWidget):
         protein_r = band_top - span * 0.85
         return gene_r, dna_r, protein_r
 
+    # -- Window / rotation geometry -------------------------------------
+    #
+    # The map can be *magnified* (zoomed in past the overview) and *rotated*. In the
+    # overview the whole plasmid is mapped around the circle; once magnified, a
+    # contiguous window of the sequence is stretched to fill the circle so the
+    # DNA/protein letters are legible. ``rotation`` shifts which window is shown.
+
+    def _magnified(self) -> bool:
+        """Whether the map is magnified (zoomed in past the overview)."""
+        return self._zoom > 1.0
+
+    def _letter_px(self) -> int:
+        """The one-letter ring font size in pixels (grows with zoom for readability)."""
+        from primut.gui.theme import scale_factor
+
+        s = scale_factor()
+        return max(7, round((8.0 + 8.0 * self._zoom01()) * s))
+
+    def _visible_count(self, radius: float, length: int) -> int:
+        """
+        Number of residues shown around a ring of the given radius.
+
+        In the overview (zoom <= 1) the whole sequence is mapped (the painting
+        decimates dense sequences); once magnified, a contiguous, readable window is
+        shown so the letters stay legible.
+
+        :param radius: the ring radius.
+        :param length: the sequence length.
+        :return: the number of visible residues (1..length, or 0 if empty).
+        """
+        if length <= 0 or radius <= 0:
+            return 0
+        if not self._magnified():
+            return length
+        circumference = 2.0 * math.pi * radius
+        min_spacing = float(self._letter_px() + 2)
+        return max(1, min(length, int(circumference / min_spacing)))
+
+    def _sequence_visible(self) -> int:
+        """Number of plasmid residues in the visible window (sized by the DNA ring)."""
+        length = self._plasmid.length if self._plasmid else 1
+        if length <= 0:
+            return 0
+        _cx, _cy, radius = self._centre_and_radius()
+        _gene_r, dna_r, _protein_r = self._ring_radii(radius)
+        return self._visible_count(dna_r, length)
+
+    def _window_start(self, length: int) -> float:
+        """The (fractional) residue at the top (12 o'clock) of the visible window."""
+        if length <= 0:
+            return 0.0
+        return (self._rotation / 360.0 * length) % length
+
+    def _in_window(self, position: float, length: int, visible: int, window_start: float) -> bool:
+        """Whether a plasmid position lies within the visible window."""
+        if length <= 0 or visible <= 0:
+            return False
+        return (position - window_start) % length < visible
+
+    def _position_to_angle(self, position: float, length: int, visible: int) -> float:
+        """
+        Clockwise-from-top angle (radians) of a position under the current window.
+
+        In the overview (visible == length) this is the standard full-circle mapping
+        with the rotation offset; when magnified it stretches the visible window to
+        fill the circle.
+
+        :param position: the 0-based (possibly fractional) position.
+        :param length: the sequence length.
+        :param visible: the number of visible residues in the window.
+        :return: the angle in radians, clockwise from the top.
+        """
+        if length <= 0 or visible <= 0:
+            return 0.0
+        rel = (position - self._window_start(length)) % length
+        return rel / visible * 2.0 * math.pi
+
     def _position_to_point(self, position: int, cx: float, cy: float, radius: float) -> QPointF:
         """
         Map a 0-based sequence position to a point on the circle.
 
-        Position 0 is at the top (12 o'clock) and increases clockwise.
+        Position 0 is at the top (12 o'clock) and increases clockwise. When the map is
+        rotated or magnified, the position is mapped under the current window.
 
         :param position: the 0-based sequence position.
         :param cx: circle centre x.
         :param cy: circle centre y.
-        :param radius: the (zoomed) circle radius.
+        :param radius: the circle radius.
         :return: the point on the circle.
         """
         length = self._plasmid.length if self._plasmid else 1
         if length <= 0:
             return QPointF(cx, cy)
-        angle = (position % length) / length * 2.0 * 3.141592653589793
-        # Clockwise from the top.
-        x = cx + radius * _sin(angle)
-        y = cy - radius * _cos(angle)
+        visible = self._sequence_visible()
+        if visible <= 0:
+            return QPointF(cx, cy)
+        angle = self._position_to_angle(position, length, visible)
+        x = cx + radius * math.sin(angle)
+        y = cy - radius * math.cos(angle)
         return QPointF(x, y)
 
     def _point_to_position(self, px: float, py: float, cx: float, cy: float, radius: float) -> int:
@@ -303,18 +423,21 @@ class PlasmidMapWidget(QWidget):
         :param py: the y coordinate.
         :param cx: circle centre x.
         :param cy: circle centre y.
-        :param radius: the (zoomed) circle radius (used only for context).
+        :param radius: the circle radius (unused except for context).
         :return: the 0-based sequence position.
         """
-        import math
-
         length = self._plasmid.length if self._plasmid else 1
         if length <= 0:
             return 0
         angle = math.atan2(px - cx, -(py - cy))  # clockwise from the top
         if angle < 0:
             angle += 2.0 * math.pi
-        return round(angle / (2.0 * math.pi) * length) % length
+        visible = self._sequence_visible()
+        if visible <= 0:
+            return 0
+        window_start = self._window_start(length)
+        position = (window_start + angle / (2.0 * math.pi) * visible) % length
+        return round(position) % length
 
     def _click_in_ring_band(self, px: float, py: float, cx: float, cy: float, radius: float) -> bool:
         """
@@ -342,15 +465,37 @@ class PlasmidMapWidget(QWidget):
     # ------------------------------------------------------------------
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        """Zoom the map in/out with the scroll wheel."""
+        """
+        Zoom the map in/out with the scroll wheel; rotate once the sequence is readable.
+
+        Scrolling zooms the periphery in (magnifying the DNA/protein sequence) until
+        it is readable (fully zoomed in). Once readable, scrolling rotates the plasmid
+        clockwise (scroll up) or counter-clockwise (scroll down) to scroll through the
+        sequence. Double-click resets the view.
+        """
         if self._plasmid is None:
             return
         steps = event.angleDelta().y()
+        readable = self._zoom >= self._MAX_ZOOM
         if steps > 0:
-            self._zoom = min(self._MAX_ZOOM, self._zoom * self._ZOOM_STEP)
+            if readable:
+                self._rotation = (self._rotation + self._ROTATE_STEP) % 360.0
+            else:
+                self._zoom = min(self._MAX_ZOOM, self._zoom * self._ZOOM_STEP)
         elif steps < 0:
-            self._zoom = max(self._MIN_ZOOM, self._zoom / self._ZOOM_STEP)
+            if readable:
+                self._rotation = (self._rotation - self._ROTATE_STEP) % 360.0
+            else:
+                self._zoom = max(self._MIN_ZOOM, self._zoom / self._ZOOM_STEP)
+        self._rotating = self._zoom >= self._MAX_ZOOM
         self.update()
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        """Double-click resets the view (zoom to the overview, rotation to zero)."""
+        if self._plasmid is None:
+            return
+        self.reset_view()
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -421,6 +566,78 @@ class PlasmidMapWidget(QWidget):
         painter.setBrush(QColor(45, 55, 72, 40))
         painter.drawEllipse(QPointF(cx, cy), radius, radius)
 
+    def _paint_arc_span(
+        self,
+        painter: QPainter,
+        cx: float,
+        cy: float,
+        radius: float,
+        start: int,
+        end: int,
+        color: str,
+        width: float,
+        label: str = "",
+        label_radius: float = 1.14,
+        bold: bool = False,
+    ) -> None:
+        """
+        Draw a plasmid position range ``[start, end)`` as an arc, clipped to the window.
+
+        The range is sampled into small segments and only the segments inside the
+        current (rotated, magnified) window are drawn, so feature arcs stay aligned
+        with the sequence ring and features outside the window are hidden.
+
+        :param painter: the target painter.
+        :param cx: circle centre x.
+        :param cy: circle centre y.
+        :param radius: the ring radius to draw on.
+        :param start: the 0-based start of the range.
+        :param end: the 0-based (exclusive) end of the range.
+        :param color: the arc colour (a hex string).
+        :param width: the arc pen width in pixels.
+        :param label: an optional label drawn at the arc midpoint.
+        :param label_radius: the label radius as a multiple of ``radius``.
+        :param bold: whether to draw the label in bold.
+        """
+        length = self._plasmid.length if self._plasmid else 0
+        if length <= 0:
+            return
+        visible = self._sequence_visible()
+        if visible <= 0:
+            return
+        window_start = self._window_start(length)
+        span_len = (end - start) % length
+        if span_len <= 0:
+            span_len = length
+        n = max(16, min(240, int(span_len / 2)))
+        painter.setPen(QPen(QColor(color), width))
+        prev: QPointF | None = None
+        for i in range(n + 1):
+            pos = (start + span_len * i / n) % length
+            if not self._in_window(pos, length, visible, window_start):
+                prev = None
+                continue
+            angle = self._position_to_angle(pos, length, visible)
+            point = QPointF(cx + radius * math.sin(angle), cy - radius * math.cos(angle))
+            if prev is not None:
+                painter.drawLine(prev, point)
+            prev = point
+        if label and span_len >= 8 and self._zoom >= 0.8:
+            mid = (start + span_len / 2) % length
+            if self._in_window(mid, length, visible, window_start):
+                mid_angle = self._position_to_angle(mid, length, visible)
+                from primut.gui.theme import scale_factor
+
+                font = QFont()
+                font.setPointSize(max(7, round(8 * scale_factor())))
+                if bold:
+                    font.setBold(True)
+                painter.setFont(font)
+                painter.setPen(QColor(color))
+                lx = cx + radius * label_radius * math.sin(mid_angle)
+                ly = cy - radius * label_radius * math.cos(mid_angle)
+                painter.drawText(int(lx - 50), int(ly - 8), 100, 16, Qt.AlignmentFlag.AlignCenter, label)
+
     def _paint_features(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
         """Draw the annotated gene features as arcs on the outer ring, with labels."""
         if self._plasmid is None:
@@ -428,40 +645,18 @@ class PlasmidMapWidget(QWidget):
         feature_radius = radius  # the outer (gene) ring
         for feature in self._plasmid.features:
             color = _FEATURE_COLORS.get(feature.feature_type, _DEFAULT_FEATURE_COLOR)
-            pen = QPen(QColor(color), max(4.0, radius * 0.05))
-            painter.setPen(pen)
-            start_angle = -_position_to_angle_deg(feature.start, self._plasmid.length)
-            end_angle = -_position_to_angle_deg(feature.end, self._plasmid.length)
-            span = end_angle - start_angle
-            if span < 0:
-                span += 360
-            # QPainter arc angles are in 1/16 degree, counter-clockwise from 3 o'clock.
-            painter.drawArc(
-                int(cx - feature_radius),
-                int(cy - feature_radius),
-                int(2 * feature_radius),
-                int(2 * feature_radius),
-                int(start_angle * 16),
-                int(-span * 16),
+            self._paint_arc_span(
+                painter,
+                cx,
+                cy,
+                feature_radius,
+                feature.start,
+                feature.end,
+                color,
+                max(4.0, radius * 0.05),
+                label=feature.name,
+                label_radius=1.14,
             )
-            # Label at the arc midpoint (only if the arc is wide enough).
-            if span >= 8 and self._zoom >= 0.8:
-                mid_angle = _position_to_angle_deg((feature.start + feature.end) / 2, self._plasmid.length)
-                label_point = _angle_to_point(cx, cy, feature_radius * 1.14, mid_angle)
-                from primut.gui.theme import scale_factor
-
-                font = QFont()
-                font.setPointSize(max(7, round(8 * scale_factor())))
-                painter.setFont(font)
-                painter.setPen(QColor(color))
-                painter.drawText(
-                    int(label_point.x() - 40),
-                    int(label_point.y() - 6),
-                    80,
-                    16,
-                    Qt.AlignmentFlag.AlignCenter,
-                    feature.name,
-                )
 
     def _paint_sequence_ring(
         self, painter: QPainter, cx: float, cy: float, radius: float, sequence: str, *, is_protein: bool
@@ -485,18 +680,21 @@ class PlasmidMapWidget(QWidget):
         :param is_protein: whether the sequence is a protein (amino-acid palette) or
             a nucleotide sequence (base palette).
         """
-        from primut.gui.theme import scale_factor
-
         length = len(sequence)
         if length == 0 or radius <= 0:
             return
-        s = scale_factor()
-        # Letters grow a little with zoom (the band widens), bounded for legibility.
-        letter_px = max(6, round((7 + 4 * self._zoom01()) * s))
-        per_res_px = 2.0 * 3.141592653589793 * radius / length
+        # Letters grow with zoom (the band widens) until the sequence is legible.
+        letter_px = self._letter_px()
+        # The visible window: in the overview the whole sequence (decimated if dense);
+        # once magnified, a contiguous, readable window stretched to fill the circle.
+        visible = self._visible_count(radius, length)
+        if visible <= 0:
+            return
+        window_start = int(self._window_start(length)) % length
+        per_res_px = 2.0 * math.pi * radius / visible
         # Minimum pixels between two drawn letters so they never overlap.
         min_spacing_px = max(8.0, letter_px + 2.0)
-        step = max(1, int(min_spacing_px / per_res_px)) if per_res_px > 0 else length
+        step = max(1, int(min_spacing_px / per_res_px)) if per_res_px > 0 else visible
         box = max(letter_px + 2, min(int(per_res_px * step), int(min_spacing_px + 2)))
         font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         font.setPixelSize(letter_px)
@@ -504,13 +702,15 @@ class PlasmidMapWidget(QWidget):
             font.setBold(True)
         painter.setFont(font)
         scheme = self._alignment_scheme
-        for idx in range(0, length, step):
-            residue = sequence[idx]
+        # Draw the window's residues (window_start .. +visible), decimated by `step` so
+        # they never overlap; slot i sits at angle i/visible around the circle.
+        for i in range(0, visible, step):
+            residue = sequence[(window_start + i) % length]
             bg = get_alignment_color(residue, scheme, is_protein=is_protein)
             fg = alignment_text_color(residue, scheme, is_protein=is_protein)
-            point = self._position_to_point(idx, cx, cy, radius)
-            x = int(point.x() - box / 2)
-            y = int(point.y() - box / 2)
+            angle = i / visible * 2.0 * math.pi
+            x = int(cx + radius * math.sin(angle) - box / 2)
+            y = int(cy - radius * math.cos(angle) - box / 2)
             # A small coloured cell (the residue's alignment colour) with the one-letter
             # code on top — the same colour language as the variant-alignment view.
             painter.setPen(Qt.PenStyle.NoPen)
@@ -527,34 +727,9 @@ class PlasmidMapWidget(QWidget):
         length = self._plasmid.length
         if length == 0 or end <= start:
             return
-        gene_radius = radius  # on the outer (gene) ring
-        start_angle = -_position_to_angle_deg(start, length)
-        end_angle = -_position_to_angle_deg(end, length)
-        span = end_angle - start_angle
-        if span < 0:
-            span += 360
-        pen = QPen(QColor(color), max(6.0, radius * 0.07))
-        painter.setPen(pen)
-        painter.drawArc(
-            int(cx - gene_radius),
-            int(cy - gene_radius),
-            int(2 * gene_radius),
-            int(2 * gene_radius),
-            int(start_angle * 16),
-            int(-span * 16),
-        )
-        # Label at the arc midpoint.
-        mid_angle = _position_to_angle_deg((start + end) / 2, length)
-        label_point = _angle_to_point(cx, cy, gene_radius * 1.22, mid_angle)
-        from primut.gui.theme import scale_factor
-
-        font = QFont()
-        font.setPointSize(max(8, round(9 * scale_factor())))
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QColor(color))
-        painter.drawText(
-            int(label_point.x() - 50), int(label_point.y() - 8), 100, 16, Qt.AlignmentFlag.AlignCenter, label
+        # On the outer (gene) ring, clipped to the (rotated, magnified) window.
+        self._paint_arc_span(
+            painter, cx, cy, radius, start, end, color, max(6.0, radius * 0.07), label=label, label_radius=1.22
         )
 
     def _paint_selected_gene(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
@@ -565,39 +740,19 @@ class PlasmidMapWidget(QWidget):
         length = self._plasmid.length
         if length == 0 or end <= start:
             return
-        # A thick, saturated arc on the outer (gene) ring so it stands out.
-        gene_radius = radius
-        start_angle = -_position_to_angle_deg(start, length)
-        end_angle = -_position_to_angle_deg(end, length)
-        span = end_angle - start_angle
-        if span < 0:
-            span += 360
-        # A thick, saturated arc + a dashed outline so it reads as "selected".
-        painter.setPen(QPen(QColor(color), max(8.0, radius * 0.09)))
-        painter.drawArc(
-            int(cx - gene_radius),
-            int(cy - gene_radius),
-            int(2 * gene_radius),
-            int(2 * gene_radius),
-            int(start_angle * 16),
-            int(-span * 16),
-        )
-        mid_angle = _position_to_angle_deg((start + end) / 2, length)
-        label_point = _angle_to_point(cx, cy, gene_radius * 1.24, mid_angle)
-        from primut.gui.theme import scale_factor
-
-        font = QFont()
-        font.setPointSize(max(8, round(9 * scale_factor())))
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QColor(color))
-        text = f"◉ {label}"
-        painter.drawText(
-            int(label_point.x() - 50), int(label_point.y() - 8), 100, 16, Qt.AlignmentFlag.AlignCenter, text
+        # A thick, saturated arc on the outer (gene) ring, clipped to the window.
+        self._paint_arc_span(
+            painter, cx, cy, radius, start, end, color, max(8.0, radius * 0.09), label=f"◉ {label}", label_radius=1.24
         )
 
     def _paint_origin_tick(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
-        """Draw a tick at position 0 (the top) so the origin is visible."""
+        """Draw a tick at position 0 so the origin is visible (only when in the window)."""
+        if self._plasmid is None:
+            return
+        length = self._plasmid.length
+        visible = self._sequence_visible()
+        if visible <= 0 or not self._in_window(0, length, visible, self._window_start(length)):
+            return
         pen = QPen(QColor("#ECEFF1"), 1.5)
         painter.setPen(pen)
         top = self._position_to_point(0, cx, cy, radius)
@@ -606,6 +761,10 @@ class PlasmidMapWidget(QWidget):
     def _paint_insertion_marker(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
         """Draw a marker (line + dot) at the insertion position with the selected base."""
         if self._plasmid is None or self._insertion is None:
+            return
+        length = self._plasmid.length
+        visible = self._sequence_visible()
+        if visible <= 0 or not self._in_window(self._insertion, length, visible, self._window_start(length)):
             return
         accent = QColor("#3B82F6")
         base = self._plasmid.residue(self._insertion)
@@ -616,9 +775,8 @@ class PlasmidMapWidget(QWidget):
         painter.setBrush(accent)
         painter.drawEllipse(point, 4, 4)
         # A prominent label showing the selected base and its (1-based) position.
-        label_point = _angle_to_point(
-            cx, cy, radius * 1.24, _position_to_angle_deg(self._insertion, self._plasmid.length)
-        )
+        angle = self._position_to_angle(self._insertion, length, visible)
+        label_point = QPointF(cx + radius * 1.24 * math.sin(angle), cy - radius * 1.24 * math.cos(angle))
         from primut.gui.theme import scale_factor
 
         font = QFont()
@@ -657,48 +815,3 @@ class PlasmidMapWidget(QWidget):
         painter.drawText(
             int(cx - 90), int(cy + 8), 180, 16, Qt.AlignmentFlag.AlignCenter, f"{self._plasmid.length} bp · {topology}"
         )
-
-
-def _sin(angle: float) -> float:
-    """Return sin of ``angle`` (radians)."""
-    import math
-
-    return math.sin(angle)
-
-
-def _cos(angle: float) -> float:
-    """Return cos of ``angle`` (radians)."""
-    import math
-
-    return math.cos(angle)
-
-
-def _position_to_angle_deg(position: float, length: int) -> float:
-    """
-    Return the clockwise-from-top angle (degrees) of a 0-based position.
-
-    :param position: the 0-based (possibly fractional) position.
-    :param length: the sequence length.
-    :return: the angle in degrees (0..360), clockwise from the top.
-    """
-    if length <= 0:
-        return 0.0
-    return (position % length) / length * 360.0
-
-
-def _angle_to_point(cx: float, cy: float, radius: float, angle_deg: float) -> QPointF:
-    """
-    Return the point at ``angle_deg`` (clockwise from the top) on a circle.
-
-    :param cx: circle centre x.
-    :param cy: circle centre y.
-    :param radius: the circle radius.
-    :param angle_deg: the angle in degrees, clockwise from the top.
-    :return: the point.
-    """
-    import math
-
-    rad = math.radians(angle_deg)
-    x = cx + radius * math.sin(rad)
-    y = cy - radius * math.cos(rad)
-    return QPointF(x, y)

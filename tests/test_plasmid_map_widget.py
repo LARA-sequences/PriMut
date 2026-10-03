@@ -356,3 +356,102 @@ def test_selected_base_marker_drawn(qapp) -> None:
             if abs(c.red() - 0x3B) < 40 and abs(c.green() - 0x82) < 40 and abs(c.blue() - 0xF6) < 40:
                 accent += 1
     assert accent > 20, f"expected accent marker pixels, found {accent}"
+
+
+def _wheel(qapp, w, angle_y: int) -> None:
+    """Send a vertical wheel event to ``w``."""
+    from PySide6.QtCore import QPoint
+
+    ev = QWheelEvent(
+        QPointF(150, 150),
+        QPointF(150, 150),
+        QPoint(0, 0),
+        QPoint(0, angle_y),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    w.wheelEvent(ev)
+    qapp.processEvents()
+
+
+def test_zoom_magnifies_sequence_window(qapp) -> None:
+    """Zooming in past the overview magnifies the sequence window (fewer, bigger residues)."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())  # 100 bp
+    w.resize(400, 400)
+    qapp.processEvents()
+    overview = w._sequence_visible()
+    assert overview == 100  # the whole plasmid is mapped in the overview
+    overview_letter = w._letter_px()
+    w._zoom = 4.0  # magnified
+    magnified = w._sequence_visible()
+    assert magnified < overview, "magnified view shows a smaller, readable window of residues"
+    assert w._letter_px() > overview_letter, "letters grow as the map is magnified"
+
+
+def test_wheel_zooms_until_readable_then_rotates(qapp) -> None:
+    """Below the readable zoom the wheel zooms; once readable it rotates instead."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    w.resize(300, 300)
+    qapp.processEvents()
+    # Below max zoom: wheel up zooms in (rotation stays put).
+    z0 = w.zoom_factor()
+    _wheel(qapp, w, 120)
+    assert w.zoom_factor() > z0
+    assert w.rotation() == 0.0
+    # Zoom all the way to the readable (max) zoom.
+    for _ in range(40):
+        _wheel(qapp, w, 120)
+    assert w.is_rotating()
+    r0 = w.rotation()
+    _wheel(qapp, w, 120)  # now rotates clockwise, zoom stays at max
+    assert abs(w.rotation() - (r0 + PlasmidMapWidget._ROTATE_STEP)) < 1e-6
+    assert w.zoom_factor() >= PlasmidMapWidget._MAX_ZOOM - 1e-6
+    r1 = w.rotation()
+    _wheel(qapp, w, -120)  # rotates counter-clockwise
+    assert abs(w.rotation() - (r1 - PlasmidMapWidget._ROTATE_STEP) % 360.0) < 1e-6
+
+
+def test_rotation_shifts_the_visible_window(qapp) -> None:
+    """Rotating the map shifts which residues sit in the visible window."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())  # 100 bp
+    w.resize(400, 400)
+    qapp.processEvents()
+    w._zoom = PlasmidMapWidget._MAX_ZOOM  # magnified so the window is shorter than the plasmid
+    ws0 = w._window_start(100)
+    w.set_rotation(90.0)
+    ws1 = w._window_start(100)
+    assert abs(ws1 - ws0) > 1.0, "rotation should shift the visible window"
+    # A fixed position's angle moves with the rotation.
+    a0 = w._position_to_angle(5, 100, w._sequence_visible())
+    w.set_rotation(180.0)
+    a1 = w._position_to_angle(5, 100, w._sequence_visible())
+    assert abs(a1 - a0) > 0.5
+
+
+def test_double_click_resets_view(qapp) -> None:
+    """Double-click resets the zoom and rotation back to the overview."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    w.resize(300, 300)
+    qapp.processEvents()
+    w._zoom = 3.0
+    w._rotation = 120.0
+    w._rotating = True
+    ev = QMouseEvent(
+        QEvent.Type.MouseButtonDblClick,
+        QPointF(150, 150),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    w.mouseDoubleClickEvent(ev)
+    qapp.processEvents()
+    assert w.zoom_factor() == 1.0
+    assert w.rotation() == 0.0
+    assert not w.is_rotating()
+    assert w._sequence_visible() == 100  # back to the full-plasmid overview
