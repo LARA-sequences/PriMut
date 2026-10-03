@@ -169,14 +169,20 @@ def test_bases_render_when_zoomed(qapp) -> None:
     assert non_bg > 50, f"expected base/number text pixels, found {non_bg}"
 
 
-def _dna_ring_pixels(img) -> int:
-    """Count pixels close to the DNA-ring letter colour (#78909C)."""
+# Classic base palette (ResidueColorScheme.CLASSIC) — the DNA ring's colours.
+_BASE_COLORS = {"A": (0x2E, 0xCC, 0x71), "C": (0x34, 0x98, 0xDB), "G": (0xF1, 0xC4, 0x0F), "T": (0xE7, 0x4C, 0x3C)}
+
+
+def _ring_color_pixels(img, colors: dict[str, tuple[int, int, int]], tol: int = 40) -> int:
+    """Count pixels close to any of the given ring colours (antialiasing tolerant)."""
     n = 0
     for x in range(0, img.width(), 2):
         for y in range(0, img.height(), 2):
             c = img.pixelColor(x, y)
-            if abs(c.red() - 0x78) < 45 and abs(c.green() - 0x90) < 45 and abs(c.blue() - 0x9C) < 45:
-                n += 1
+            for r, g, b in colors.values():
+                if abs(c.red() - r) <= tol and abs(c.green() - g) <= tol and abs(c.blue() - b) <= tol:
+                    n += 1
+                    break
     return n
 
 
@@ -184,15 +190,15 @@ def test_dna_ring_visible_on_large_plasmid(qapp) -> None:
     """A realistic 5 kb plasmid still shows DNA letters on the circle (decimated)."""
     from primut.core.plasmid_map import Plasmid as _P
 
-    # A 5000 bp plasmid: per-base arc is far below the old 5px threshold, so the DNA
-    # ring must be decimated to stay visible (the old code drew nothing).
+    # A 5000 bp plasmid: per-base arc is tiny, so the DNA ring is decimated to a
+    # legible subset — but it is always drawn, in the base-palette colours.
     w = PlasmidMapWidget()
     w.set_plasmid(_P(name="BIG", sequence="ACGT" * 1250, is_circular=True))
     w.set_show_bases(True)
     w.resize(600, 600)
     qapp.processEvents()
     img = w.grab().toImage()
-    assert _dna_ring_pixels(img) > 20, "DNA letters should be visible on a large plasmid"
+    assert _ring_color_pixels(img, _BASE_COLORS) > 40, "DNA ring should be visible on a large plasmid"
 
 
 def test_dna_ring_visible_when_zoomed_out(qapp) -> None:
@@ -201,10 +207,10 @@ def test_dna_ring_visible_when_zoomed_out(qapp) -> None:
     w.set_plasmid(_plasmid())
     w.set_show_bases(True)
     w.resize(600, 600)
-    w._zoom = 0.5  # well below the old "per_base >= 5px" threshold
+    w._zoom = 0.6
     qapp.processEvents()
     img = w.grab().toImage()
-    assert _dna_ring_pixels(img) > 10, "DNA letters should still be drawn when zoomed out"
+    assert _ring_color_pixels(img, _BASE_COLORS) > 10, "DNA ring should still be drawn when zoomed out"
 
 
 def test_gene_protein_ring_state(qapp) -> None:
@@ -219,22 +225,87 @@ def test_gene_protein_ring_state(qapp) -> None:
     assert w.gene_protein() == ""
 
 
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    """Convert a ``#rrggbb`` string to an ``(r, g, b)`` tuple."""
+    return (int(hex_color[1:3], 16), int(hex_color[3:5], 16), int(hex_color[5:7], 16))
+
+
 def test_gene_protein_ring_is_drawn(qapp) -> None:
-    """The protein ring is painted in its teal colour when a protein is set."""
+    """The protein ring is painted with the alignment-scheme colour for its residues."""
+    from primut.gui.alignment_colors import AlignmentColorScheme, get_alignment_color
+
     w = PlasmidMapWidget()
     w.set_plasmid(_plasmid())
-    w.set_gene_protein("MKTLP" * 10)
+    w.set_alignment_scheme(AlignmentColorScheme.RESIDUE)
+    w.set_gene_protein("M" * 40)  # all methionine → a single, distinctive colour
     w.set_show_bases(True)
     w.resize(500, 500)
     qapp.processEvents()
     img = w.grab().toImage()
-    teal = 0
-    for x in range(0, img.width(), 2):
-        for y in range(0, img.height(), 2):
-            c = img.pixelColor(x, y)
-            if abs(c.red() - 0x0D) < 45 and abs(c.green() - 0x94) < 45 and abs(c.blue() - 0x88) < 45:
-                teal += 1
-    assert teal > 20, f"expected teal protein-ring pixels, found {teal}"
+    expected = _hex_to_rgb(get_alignment_color("M", AlignmentColorScheme.RESIDUE, is_protein=True))
+    match = _ring_color_pixels(img, {"M": expected}, tol=30)
+    assert match > 30, f"expected methionine-coloured protein-ring pixels, found {match}"
+
+
+def test_ring_layout_order(qapp) -> None:
+    """The rings are ordered outer=gene, middle=DNA, inner=protein at any zoom."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    w.resize(500, 500)
+    qapp.processEvents()
+    _cx, _cy, radius = w._centre_and_radius()
+    for zoom in (0.6, 1.0, 2.0, 4.0, 6.0):
+        w._zoom = zoom
+        gene_r, dna_r, protein_r = w._ring_radii(radius)
+        assert gene_r > dna_r > protein_r, f"ring order wrong at zoom {zoom}"
+
+
+def test_zoom_keeps_rings_in_view(qapp) -> None:
+    """Zoom magnifies the arc band but never pushes the outer ring off-screen."""
+    w = PlasmidMapWidget()
+    w.set_plasmid(_plasmid())
+    w.resize(500, 500)
+    qapp.processEvents()
+    _cx, _cy, radius = w._centre_and_radius()
+    for zoom in (w._MIN_ZOOM, 1.0, w._MAX_ZOOM):
+        w._zoom = zoom
+        gene_r, _dna_r, protein_r = w._ring_radii(radius)
+        assert gene_r <= radius + 1e-6, f"outer ring leaves the view at zoom {zoom}"
+        assert protein_r > 0, f"inner ring collapses at zoom {zoom}"
+
+
+def test_dna_ring_uses_base_palette(qapp) -> None:
+    """The DNA ring colours come from the nucleotide (base) palette, not the protein one."""
+    from primut.gui.alignment_colors import AlignmentColorScheme, get_alignment_color
+
+    w = PlasmidMapWidget()
+    # A DNA sequence made only of cytosines → the whole DNA ring is the C base colour.
+    w.set_plasmid(Plasmid(name="C", sequence="C" * 100, is_circular=True, features=[]))
+    w.set_alignment_scheme(AlignmentColorScheme.RESIDUE)
+    w.set_show_bases(True)
+    w.resize(500, 500)
+    qapp.processEvents()
+    img = w.grab().toImage()
+    expected = _hex_to_rgb(get_alignment_color("C", AlignmentColorScheme.RESIDUE, is_protein=False))
+    assert _ring_color_pixels(img, {"C": expected}, tol=30) > 30, "DNA ring should use the base palette"
+
+
+def test_alignment_scheme_get_set(qapp) -> None:
+    """The alignment scheme is stored, and the rings recolor to match it."""
+    from primut.gui.alignment_colors import AlignmentColorScheme, get_alignment_color
+
+    w = PlasmidMapWidget()
+    assert w.alignment_scheme() is AlignmentColorScheme.RESIDUE  # default
+    # Monochrome uses grey base colours, clearly distinct from the classic palette.
+    w.set_alignment_scheme(AlignmentColorScheme.MONOCHROME)
+    assert w.alignment_scheme() is AlignmentColorScheme.MONOCHROME
+    w.set_plasmid(Plasmid(name="C", sequence="C" * 100, is_circular=True, features=[]))
+    w.set_show_bases(True)
+    w.resize(500, 500)
+    qapp.processEvents()
+    img = w.grab().toImage()
+    expected = _hex_to_rgb(get_alignment_color("C", AlignmentColorScheme.MONOCHROME, is_protein=False))
+    assert _ring_color_pixels(img, {"C": expected}, tol=25) > 30, "ring should recolor to the new scheme"
 
 
 def test_inserted_gene_arc_set_and_clear(qapp) -> None:

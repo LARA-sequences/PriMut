@@ -2,14 +2,24 @@
 Zoomable circular plasmid map for selecting a gene-insertion position.
 
 A :class:`PlasmidMapWidget` renders a parsed :class:`~primut.core.plasmid_map.Plasmid`
-as a circular map: the backbone circle, the annotated features (genes, CDS,
-promoters, …) as coloured arcs, and a marker at the current insertion position.
+as a circular map of three concentric rings:
+
+- **Outer arc** — the annotated gene features (genes, CDS, promoters, …) as
+  coloured arcs with their name labels.
+- **Middle arc** — the plasmid DNA sequence as one-letter nucleotide codes.
+- **Inner arc** — the translated protein sequence of the highlighted gene as
+  one-letter amino-acid codes.
+
+The DNA and protein letters are coloured with the alignment colour scheme (the
+same one used by the variant-alignment view and chosen in Settings), so the map
+and the alignment read with a consistent colour language.
 
 The widget is interactive:
 
-- **Scroll wheel** zooms the map in/out (the circle scales about its centre, so a
-  zoomed-in view shows a larger, more detailed arc region).
-- **Click** on (or near) the backbone sets the insertion position at that angle
+- **Scroll wheel** zooms the map in/out. Zoom magnifies the *ring band* (the
+  arcs spread radially and their letters grow), so the arcs always stay in view
+  — the view never collapses into the centre of the circle.
+- **Click** on (or near) the rings sets the insertion position at that angle
   and emits :attr:`position_selected` with the 0-based sequence position.
 
 There is no maintained off-the-shelf *interactive* plasmid-map widget in Python;
@@ -25,6 +35,12 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QMouseEvent, QPainter, QPaintEvent, QPen, QWheelEvent
 from PySide6.QtWidgets import QWidget
+
+from primut.gui.alignment_colors import (
+    AlignmentColorScheme,
+    alignment_text_color,
+    get_alignment_color,
+)
 
 if TYPE_CHECKING:
     from primut.core.plasmid_map import Plasmid
@@ -66,13 +82,15 @@ class PlasmidMapWidget(QWidget):
         self._plasmid: Plasmid | None = None
         self._zoom: float = 1.0
         self._insertion: int | None = None
-        self._show_bases: bool = False  # draw the nucleotide letters + every-10th numbers
+        self._show_bases: bool = False  # draw the DNA (nucleotide) ring letters
         # Result mode: the inserted gene, as (start, end, colour, label) 0-based bounds.
         self._inserted_gene: tuple[int, int, str, str] | None = None
         # A gene already on the plasmid that the user has selected / "Find gene" located.
         self._selected_gene: tuple[int, int, str, str] | None = None
         # The protein to render on the inner ring (the highlighted gene's protein).
         self._gene_protein: str = ""
+        # The alignment colour scheme used for the DNA + protein one-letter rings.
+        self._alignment_scheme: AlignmentColorScheme = AlignmentColorScheme.RESIDUE
         self._set_cursor(False)
         self.setMinimumSize(220, 220)
 
@@ -192,6 +210,21 @@ class PlasmidMapWidget(QWidget):
         """Return the protein currently set for the inner ring (may be empty)."""
         return self._gene_protein
 
+    def alignment_scheme(self) -> AlignmentColorScheme:
+        """Return the alignment colour scheme used for the DNA/protein rings."""
+        return self._alignment_scheme
+
+    def set_alignment_scheme(self, scheme: AlignmentColorScheme) -> None:
+        """
+        Set the alignment colour scheme used to colour the DNA and protein rings.
+
+        :param scheme: the alignment colour scheme (see
+            :mod:`primut.gui.alignment_colors`).
+        """
+        if self._alignment_scheme is not scheme:
+            self._alignment_scheme = scheme
+            self.update()
+
     def _set_cursor(self, enabled: bool) -> None:
         """Pointing-hand cursor when a map is loaded and clickable."""
         self.setCursor(Qt.CursorShape.PointingHandCursor if enabled else Qt.CursorShape.ArrowCursor)
@@ -201,11 +234,45 @@ class PlasmidMapWidget(QWidget):
     # ------------------------------------------------------------------
 
     def _centre_and_radius(self) -> tuple[float, float, float]:
-        """Return ``(cx, cy, base_radius)`` for the current widget size."""
+        """
+        Return ``(cx, cy, base_radius)`` for the current widget size.
+
+        ``base_radius`` is the *fit* radius (always inside the widget); it is the
+        reference for the ring band, independent of zoom.
+        """
         cx = self.width() / 2.0
         cy = self.height() / 2.0
         base_radius = min(self.width(), self.height()) / 2.0 - 8.0
         return cx, cy, max(1.0, base_radius)
+
+    def _zoom01(self) -> float:
+        """Return the zoom factor normalised to ``0..1`` (saturating)."""
+        span = self._MAX_ZOOM - self._MIN_ZOOM
+        if span <= 0:
+            return 0.0
+        t = (self._zoom - self._MIN_ZOOM) / span
+        return min(1.0, max(0.0, t))
+
+    def _ring_radii(self, radius: float) -> tuple[float, float, float]:
+        """
+        Return the ``(gene_r, dna_r, protein_r)`` ring radii for a reference radius.
+
+        Zoom magnifies the *ring band* (the annular region the arcs live in) rather
+        than the whole circle: as the zoom grows the outer (gene) ring moves outward
+        and the inner (protein) ring moves inward, so the arcs spread to fill more
+        of the view and always remain on screen. The centre never "zooms in".
+
+        :param radius: the reference (fit) radius.
+        :return: the outer (gene), middle (DNA), and inner (protein) ring radii.
+        """
+        t = self._zoom01()
+        band_top = radius * (0.84 + 0.10 * t)  # outer edge: 0.84R .. 0.94R
+        band_bottom = radius * (0.46 - 0.14 * t)  # inner edge: 0.46R .. 0.32R
+        span = max(1.0, band_top - band_bottom)
+        gene_r = band_top - span * 0.15
+        dna_r = band_top - span * 0.50
+        protein_r = band_top - span * 0.85
+        return gene_r, dna_r, protein_r
 
     def _position_to_point(self, position: int, cx: float, cy: float, radius: float) -> QPointF:
         """
@@ -249,14 +316,26 @@ class PlasmidMapWidget(QWidget):
             angle += 2.0 * math.pi
         return round(angle / (2.0 * math.pi) * length) % length
 
-    def _click_near_backbone(self, px: float, py: float, cx: float, cy: float, radius: float) -> bool:
-        """Return whether a click is close enough to the backbone to count."""
+    def _click_in_ring_band(self, px: float, py: float, cx: float, cy: float, radius: float) -> bool:
+        """
+        Return whether a click falls within the (zoomed) ring band.
+
+        The clickable region spans the arcs, from just inside the inner (protein)
+        ring to a little outside the outer (gene) ring, so the target is forgiving
+        at any zoom level.
+
+        :param px: the x coordinate.
+        :param py: the y coordinate.
+        :param cx: circle centre x.
+        :param cy: circle centre y.
+        :param radius: the reference (fit) radius.
+        :return: whether the click is inside the band.
+        """
         import math
 
+        gene_r, _dna_r, protein_r = self._ring_radii(radius)
         distance = math.hypot(px - cx, py - cy)
-        # Allow a generous band around the backbone (zoomed or not).
-        tolerance = max(14.0, radius * 0.18)
-        return abs(distance - radius) <= tolerance
+        return (protein_r * 0.5) <= distance <= (gene_r * 1.35)
 
     # ------------------------------------------------------------------
     # Interaction
@@ -275,13 +354,12 @@ class PlasmidMapWidget(QWidget):
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Set the insertion position where the user clicks the backbone."""
+        """Set the insertion position where the user clicks the ring band."""
         if self._plasmid is None or event.button() != Qt.MouseButton.LeftButton:
             return
-        cx, cy, base_radius = self._centre_and_radius()
-        radius = base_radius * self._zoom
+        cx, cy, radius = self._centre_and_radius()
         px, py = event.position().x(), event.position().y()
-        if not self._click_near_backbone(px, py, cx, cy, radius):
+        if not self._click_in_ring_band(px, py, cx, cy, radius):
             return
         position = self._point_to_position(px, py, cx, cy, radius)
         self._insertion = position
@@ -303,21 +381,24 @@ class PlasmidMapWidget(QWidget):
             painter.end()
             return
 
-        cx, cy, base_radius = self._centre_and_radius()
-        radius = base_radius * self._zoom
-        self._paint_backbone(painter, cx, cy, radius)
-        self._paint_features(painter, cx, cy, radius)
+        cx, cy, radius = self._centre_and_radius()
+        gene_r, dna_r, protein_r = self._ring_radii(radius)
+        self._paint_backbone(painter, cx, cy, gene_r)
+        # Outer arc: the annotated gene features.
+        self._paint_features(painter, cx, cy, gene_r)
         if self._selected_gene is not None:
-            self._paint_selected_gene(painter, cx, cy, radius)
+            self._paint_selected_gene(painter, cx, cy, gene_r)
         if self._inserted_gene is not None:
-            self._paint_inserted_gene(painter, cx, cy, radius)
+            self._paint_inserted_gene(painter, cx, cy, gene_r)
+        # Middle arc: the DNA sequence (one-letter codes).
         if self._show_bases:
-            self._paint_bases(painter, cx, cy, radius)
+            self._paint_sequence_ring(painter, cx, cy, dna_r, self._plasmid.sequence, is_protein=False)
+        # Inner arc: the translated protein sequence (one-letter codes).
         if self._gene_protein:
-            self._paint_protein(painter, cx, cy, radius)
-        self._paint_origin_tick(painter, cx, cy, radius)
+            self._paint_sequence_ring(painter, cx, cy, protein_r, self._gene_protein, is_protein=True)
+        self._paint_origin_tick(painter, cx, cy, gene_r)
         if self._insertion is not None:
-            self._paint_insertion_marker(painter, cx, cy, radius)
+            self._paint_insertion_marker(painter, cx, cy, gene_r)
         self._paint_title(painter, cx, cy)
         painter.end()
 
@@ -341,10 +422,10 @@ class PlasmidMapWidget(QWidget):
         painter.drawEllipse(QPointF(cx, cy), radius, radius)
 
     def _paint_features(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
-        """Draw the annotated features as arcs with labels."""
+        """Draw the annotated gene features as arcs on the outer ring, with labels."""
         if self._plasmid is None:
             return
-        feature_radius = radius * 0.82
+        feature_radius = radius  # the outer (gene) ring
         for feature in self._plasmid.features:
             color = _FEATURE_COLORS.get(feature.feature_type, _DEFAULT_FEATURE_COLOR)
             pen = QPen(QColor(color), max(4.0, radius * 0.05))
@@ -366,7 +447,7 @@ class PlasmidMapWidget(QWidget):
             # Label at the arc midpoint (only if the arc is wide enough).
             if span >= 8 and self._zoom >= 0.8:
                 mid_angle = _position_to_angle_deg((feature.start + feature.end) / 2, self._plasmid.length)
-                label_point = _angle_to_point(cx, cy, feature_radius * 1.18, mid_angle)
+                label_point = _angle_to_point(cx, cy, feature_radius * 1.14, mid_angle)
                 from primut.gui.theme import scale_factor
 
                 font = QFont()
@@ -382,94 +463,61 @@ class PlasmidMapWidget(QWidget):
                     feature.name,
                 )
 
-    def _paint_bases(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
+    def _paint_sequence_ring(
+        self, painter: QPainter, cx: float, cy: float, radius: float, sequence: str, *, is_protein: bool
+    ) -> None:
         """
-        Draw the nucleotide sequence (DNA) and base-position numbers around the circle.
+        Draw a one-letter sequence ring (DNA or protein) at a given radius.
 
-        The DNA ring is *always* drawn: when the plasmid is large or zoomed out the
-        letters are decimated (one per ``step`` bases) so they stay legible and never
-        overlap, but the sequence is always visible on the circle. The every-10th
-        position numbers are drawn just outside the backbone when there is room.
+        Each residue is coloured with the alignment colour scheme
+        (:meth:`set_alignment_scheme`) — the nucleotide palette for ``is_protein=False``
+        and the amino-acid palette for ``is_protein=True`` — so the ring uses the same
+        colour language as the variant-alignment view. Letters are decimated (one per
+        ``step`` residues) when the ring is dense so they stay legible and never
+        overlap; the ring always shows a legible subset of the sequence. Position 0 is
+        at the top and the ring runs clockwise.
+
+        :param painter: the target painter.
+        :param cx: circle centre x.
+        :param cy: circle centre y.
+        :param radius: the ring radius.
+        :param sequence: the one-letter sequence to render.
+        :param is_protein: whether the sequence is a protein (amino-acid palette) or
+            a nucleotide sequence (base palette).
         """
-        if self._plasmid is None or self._plasmid.length == 0:
-            return
         from primut.gui.theme import scale_factor
 
+        length = len(sequence)
+        if length == 0 or radius <= 0:
+            return
         s = scale_factor()
-        length = self._plasmid.length
-        per_base_px = 2.0 * 3.141592653589793 * radius / length
-
+        # Letters grow a little with zoom (the band widens), bounded for legibility.
+        letter_px = max(6, round((7 + 4 * self._zoom01()) * s))
+        per_res_px = 2.0 * 3.141592653589793 * radius / length
         # Minimum pixels between two drawn letters so they never overlap.
-        min_spacing_px = max(8.0, 6.0 * s)
-        # Draw every base when they fit; otherwise decimate to a legible subset.
-        step = max(1, int(min_spacing_px / per_base_px)) if per_base_px > 0 else length
-        base_font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        base_font.setPixelSize(max(6, round(7 * s)))
-        painter.setFont(base_font)
-        # When decimated, widen the letter box so adjacent drawn letters don't touch.
-        box = max(8, min(int(per_base_px * step), int(min_spacing_px + 2)))
-
-        # DNA ring: the plasmid sequence, always shown (decimated when dense).
-        dna_radius = radius * 0.94
-        for pos in range(0, length, step):
-            base = self._plasmid.sequence[pos]
-            point = self._position_to_point(pos, cx, cy, dna_radius)
-            painter.setPen(QColor("#78909C"))
-            painter.drawText(
-                int(point.x() - box / 2), int(point.y() - box / 2), box, box, Qt.AlignmentFlag.AlignCenter, base
-            )
-
-        # Every-10th base number (1-based), just outside the backbone.
-        per10_px = per_base_px * 10
-        if per10_px >= 8.0:
-            num_font = QFont()
-            num_font.setPixelSize(max(6, round(7 * s)))
-            num_font.setWeight(QFont.Weight.DemiBold)
-            painter.setFont(num_font)
-            for pos in range(0, length, 10):
-                number = pos + 1  # 1-based
-                point = self._position_to_point(pos, cx, cy, radius * 1.14)
-                painter.setPen(QColor("#B0BEC5"))
-                painter.drawText(
-                    int(point.x() - 12), int(point.y() - 5), 24, 10, Qt.AlignmentFlag.AlignCenter, str(number)
-                )
-
-    def _paint_protein(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
-        """
-        Draw the highlighted gene's protein on an inner ring.
-
-        The protein letters are drawn around a ring (radius*0.48), decimated when
-        dense so they stay legible. Position 0 of the protein is at the top, and the
-        ring runs clockwise — mirroring the DNA ring so the two read in the same
-        direction.
-        """
-        from primut.gui.theme import scale_factor
-
-        s = scale_factor()
-        protein = self._gene_protein
-        length = len(protein)
-        if length == 0:
-            return
-        ring_radius = radius * 0.48
-        per_res_px = 2.0 * 3.141592653589793 * ring_radius / length
-        min_spacing_px = max(8.0, 6.0 * s)
+        min_spacing_px = max(8.0, letter_px + 2.0)
         step = max(1, int(min_spacing_px / per_res_px)) if per_res_px > 0 else length
-        box = max(8, min(int(per_res_px * step), int(min_spacing_px + 2)))
-        prot_font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        prot_font.setPixelSize(max(6, round(7 * s)))
-        prot_font.setBold(True)
-        painter.setFont(prot_font)
+        box = max(letter_px + 2, min(int(per_res_px * step), int(min_spacing_px + 2)))
+        font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        font.setPixelSize(letter_px)
+        if is_protein:
+            font.setBold(True)
+        painter.setFont(font)
+        scheme = self._alignment_scheme
         for idx in range(0, length, step):
-            residue = protein[idx]
-            angle = idx / length * 2.0 * 3.141592653589793
-            point = QPointF(
-                cx + ring_radius * _sin(angle),
-                cy - ring_radius * _cos(angle),
-            )
-            painter.setPen(QColor("#0D9488"))
-            painter.drawText(
-                int(point.x() - box / 2), int(point.y() - box / 2), box, box, Qt.AlignmentFlag.AlignCenter, residue
-            )
+            residue = sequence[idx]
+            bg = get_alignment_color(residue, scheme, is_protein=is_protein)
+            fg = alignment_text_color(residue, scheme, is_protein=is_protein)
+            point = self._position_to_point(idx, cx, cy, radius)
+            x = int(point.x() - box / 2)
+            y = int(point.y() - box / 2)
+            # A small coloured cell (the residue's alignment colour) with the one-letter
+            # code on top — the same colour language as the variant-alignment view.
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(bg))
+            painter.drawRoundedRect(x, y, box, box, 2.0, 2.0)
+            painter.setPen(QColor(fg))
+            painter.drawText(x, y, box, box, Qt.AlignmentFlag.AlignCenter, residue)
 
     def _paint_inserted_gene(self, painter: QPainter, cx: float, cy: float, radius: float) -> None:
         """Draw the inserted gene as a coloured arc with a label (result mode)."""
@@ -479,7 +527,7 @@ class PlasmidMapWidget(QWidget):
         length = self._plasmid.length
         if length == 0 or end <= start:
             return
-        gene_radius = radius * 0.70
+        gene_radius = radius  # on the outer (gene) ring
         start_angle = -_position_to_angle_deg(start, length)
         end_angle = -_position_to_angle_deg(end, length)
         span = end_angle - start_angle
@@ -517,8 +565,8 @@ class PlasmidMapWidget(QWidget):
         length = self._plasmid.length
         if length == 0 or end <= start:
             return
-        # Drawn just outside the feature arcs (radius*0.82) so it stands out.
-        gene_radius = radius * 0.60
+        # A thick, saturated arc on the outer (gene) ring so it stands out.
+        gene_radius = radius
         start_angle = -_position_to_angle_deg(start, length)
         end_angle = -_position_to_angle_deg(end, length)
         span = end_angle - start_angle

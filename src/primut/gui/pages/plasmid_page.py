@@ -51,6 +51,7 @@ from primut.gui.widgets import PlaceholderTextEdit, ScrollableFrame
 
 if TYPE_CHECKING:
     from primut.core.plasmid_map import Plasmid, PlasmidFeature
+    from primut.gui.alignment_colors import AlignmentColorScheme
     from primut.gui.app import MutagenesisApp
 
 
@@ -161,6 +162,10 @@ class PlasmidPage(ScrollableFrame):
         self._map.set_show_bases(True)
         self._map.setFixedSize(map_size, map_size)
         self._map.position_selected.connect(self._on_position_selected)
+        # Colour the DNA/protein rings with the alignment scheme from Settings.
+        from primut.gui.alignment_colors import parse_alignment_scheme
+
+        self._map.set_alignment_scheme(parse_alignment_scheme(app.config_manager.get_config().alignment_color_scheme))
         map_scroll = QScrollArea()
         map_scroll.setWidget(self._map)
         map_scroll.setWidgetResizable(True)
@@ -294,6 +299,17 @@ class PlasmidPage(ScrollableFrame):
         # The variant itself stores the Variant base DNA.
         dna = next((v.dna for v in variants if v.dna), "")
         return dna, variant_base_label
+
+    def apply_alignment_scheme(self, scheme: AlignmentColorScheme) -> None:
+        """
+        Push a new alignment colour scheme to the plasmid map's rings.
+
+        Called by the app when the Settings alignment-scheme changes, so the map's
+        DNA/protein rings recolor to match the variant-alignment view.
+
+        :param scheme: the alignment colour scheme to apply.
+        """
+        self._map.set_alignment_scheme(scheme)
 
     # ------------------------------------------------------------------
     # Plasmid upload + selection

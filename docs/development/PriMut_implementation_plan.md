@@ -1130,11 +1130,11 @@ def _run_workflow(self) -> None:
 
 **Zoomable circular vector map (`VectorMapWidget`)** — the interactive control for choosing the gene-insertion point (spec §2.6):
 
-- `set_plasmid(Plasmid)` loads a Biopython-parsed vector (sequence length, circularity, annotated features).
-- **Rendering** (`paintEvent`): the backbone circle, the features as coloured arcs (coloured by feature type, labelled when the arc is wide enough), an origin tick at position 0 (top), the vector name/length in the centre, and a marker (line + dot + `pos N` label) at the current insertion position.
-- **Zoom** (`wheelEvent`): the scroll wheel scales the map radius about its centre within `_MIN_ZOOM`…`_MAX_ZOOM` (×1.2 per step), so a zoomed-in view shows a larger, more detailed arc region.
-- **Click-to-select** (`mousePressEvent`): a left-click near the backbone maps the pixel → clockwise-from-top angle → 0-based sequence position and emits `position_selected(int)`; a generous band around the backbone is the hit target.
-- `set_insertion_position(int)` / `insertion_position()` / `plasmid()` accessors.
+- `set_plasmid(Plasmid)` loads a Biopython-parsed plasmid (sequence length, circularity, annotated features).
+- **Rendering** (`paintEvent`): three concentric **rings** — the **outer arc** is the annotated gene features (coloured by feature type, labelled when the arc is wide enough), the **middle arc** is the plasmid **DNA** sequence as one-letter nucleotide codes, and the **inner arc** is the highlighted gene's **translated protein** as one-letter amino-acid codes. The DNA/protein letters are coloured cells using the configured **alignment colour scheme** (`set_alignment_scheme`, same palette as the variant-alignment view — base palette for DNA, amino-acid palette for protein), so the map and the alignment share one colour language. Also drawn: the backbone circle (on the outer ring), an origin tick at position 0 (top), the plasmid name/length in the centre, and a marker (line + dot + `base (pos N)` label) at the current insertion position.
+- **Zoom** (`wheelEvent`): the scroll wheel magnifies the **arc band** (×1.2 per step, `_MIN_ZOOM`…`_MAX_ZOOM`) — the outer (gene) ring moves outward and the inner (protein) ring moves inward, the letters grow, so the arcs spread to fill more of the view and **always remain on screen** (`gene_r ≤ base radius`). The view zooms *to the arcs*, never collapsing into the centre of the circle.
+- **Click-to-select** (`mousePressEvent`): a left-click inside the ring band maps the pixel → clockwise-from-top angle → 0-based sequence position and emits `position_selected(int)`; the band from just inside the inner ring to a little outside the outer ring is the (forgiving) hit target.
+- `set_insertion_position(int)` / `insertion_position()` / `plasmid()` / `alignment_scheme()` / `set_alignment_scheme(scheme)` accessors.
 
 The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_map`); this widget provides the zoom + click interaction that no maintained off-the-shelf package offers (Biopython's `Bio.Graphics` is static-only). Rendering is DPI-aware (scaled font/pen sizes via `theme.scale_factor()`).
 

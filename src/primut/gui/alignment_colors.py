@@ -64,7 +64,9 @@ def conservation_color(distinct: int, total: int) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def get_alignment_color(residue: str, scheme: AlignmentColorScheme, *, distinct: int = 1, total: int = 1) -> str:
+def get_alignment_color(
+    residue: str, scheme: AlignmentColorScheme, *, distinct: int = 1, total: int = 1, is_protein: bool = True
+) -> str:
     """
     Return the colour for a single alignment cell.
 
@@ -72,15 +74,19 @@ def get_alignment_color(residue: str, scheme: AlignmentColorScheme, *, distinct:
     :param scheme: the alignment colour scheme.
     :param distinct: the number of distinct residues in the cell's column.
     :param total: the number of aligned sequences in the cell's column.
+    :param is_protein: whether the residue is an amino-acid (``True``) or a
+        nucleotide base (``False``); selects the protein vs. base palette.
     :return: a ``#rrggbb`` hex colour.
     """
     if scheme is AlignmentColorScheme.CONSERVATION:
         return conservation_color(distinct, total)
     backing = _RESIDUE_BACKING.get(scheme, ResidueColorScheme.CLASSIC)
-    return get_residue_color(residue, True, backing)
+    return get_residue_color(residue, is_protein, backing)
 
 
-def alignment_text_color(residue: str, scheme: AlignmentColorScheme, *, distinct: int = 1, total: int = 1) -> str:
+def alignment_text_color(
+    residue: str, scheme: AlignmentColorScheme, *, distinct: int = 1, total: int = 1, is_protein: bool = True
+) -> str:
     """
     Return a readable label colour (black/white) for a cell's one-letter code.
 
@@ -88,11 +94,12 @@ def alignment_text_color(residue: str, scheme: AlignmentColorScheme, *, distinct
     :param scheme: the alignment colour scheme.
     :param distinct: the number of distinct residues in the cell's column.
     :param total: the number of aligned sequences in the cell's column.
+    :param is_protein: whether the residue is an amino-acid or a nucleotide base.
     :return: ``"#000000"`` or ``"#ffffff"``.
     """
     from primut.gui.theme import _hex_to_luv
 
-    bg = get_alignment_color(residue, scheme, distinct=distinct, total=total)
+    bg = get_alignment_color(residue, scheme, distinct=distinct, total=total, is_protein=is_protein)
     lightness = _hex_to_luv(bg)[0]
     return "#000000" if lightness >= 60 else "#ffffff"
 
