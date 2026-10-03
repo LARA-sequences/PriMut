@@ -376,18 +376,20 @@ class InputPage(ScrollableFrame):
 
     def _build_path_ii_tab(self, palette: Any, s: float) -> QWidget:
         """
-        Build Path II ("From Database"): pick a variant base already stored in the database.
+        Build Path II ("From Database"): start from a variant base in a database.
 
-        The tab offers a single selector listing every saved sequence in the database
-        (databank variants that carry DNA, plus saved Variant base sequences). Choosing
-        one and pressing "Use as Variant base" loads its DNA as the template for a new
-        mutation series (the same code path as an upload/fetch, which is shared by the
-        whole page). No raw-sequence or plasmid upload is offered here: a sequence is
-        started from the database, and plasmid insertion is done on the Plasmid page.
+        The variant base can come from either:
 
-        The variant-base sequence box and the PDB/UniProt/UniParc identifier fields are
-        still created (hidden) because they are page-level state the workflow reads (the
-        DNA template and its provenance) — they are simply no longer part of this tab.
+        - the **local database** — a selector listing every saved sequence
+          (databank variants that carry DNA, plus saved Variant base sequences);
+          "Use as Variant base" loads the chosen DNA as the template; or
+        - a **remote sequence database** — enter a PDB code, UniProt accession, or
+          UniParc ID and press "Fetch" to retrieve the sequence and load it as the
+          Variant base.
+
+        Both go through the shared :meth:`_apply_sequence` path (committing any
+        previously loaded sequence first). No raw-sequence or plasmid upload is
+        offered here; plasmid insertion is done on the Plasmid page.
 
         :param palette: the active colour palette.
         :param s: the UI scale factor.
@@ -398,21 +400,12 @@ class InputPage(ScrollableFrame):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
 
-        # Hidden, page-level state holders (created here, not shown in this tab). The
-        # DNA box holds the loaded Variant base template; the identifier fields hold the
-        # PDB / UniProt provenance. They are read by the workflow and the rollover logic.
+        # Page-level state holder (hidden here, not part of this tab). The DNA box
+        # holds the loaded Variant base template; it is read by the workflow and the
+        # rollover logic. The loaded sequence is shown in the shared sequence view.
         self._dna_box = PlaceholderTextEdit(placeholder=">variant_base\nATGCGT…", parent=tab)
         self._dna_box.hide()
         self._dna_box.textChanged.connect(self._on_dna_text_changed)
-        self._pdb_edit = QLineEdit(parent=tab)
-        self._pdb_edit.hide()
-        self._pdb_edit.textChanged.connect(self._on_identifier_changed)
-        self._uniprot_edit = QLineEdit(parent=tab)
-        self._uniprot_edit.hide()
-        self._uniprot_edit.textChanged.connect(self._on_identifier_changed)
-        self._uniparc_edit = QLineEdit(parent=tab)
-        self._uniparc_edit.hide()
-        self._uniparc_edit.textChanged.connect(self._on_identifier_changed)
 
         # Visible: the "From Database" selector.
         title = QLabel("Start from a variant base in the database")
@@ -420,7 +413,8 @@ class InputPage(ScrollableFrame):
         lay.addWidget(title, alignment=Qt.AlignmentFlag.AlignLeft)
         hint = QLabel(
             "Pick a sequence already stored in the database (a databank variant or a saved "
-            "Variant base) to use as the template for a new mutation series."
+            "Variant base), or fetch one from PDB / UniProt / UniParc below, to use as the "
+            "template for a new mutation series."
         )
         hint.setStyleSheet(f"color: {palette.fg_secondary};")
         hint.setWordWrap(True)
@@ -430,7 +424,7 @@ class InputPage(ScrollableFrame):
         db_seq_layout = QHBoxLayout(db_seq)
         db_seq_layout.setContentsMargins(0, 4, 0, 0)
         db_seq_layout.setSpacing(8)
-        db_seq_label = QLabel("Variant base:")
+        db_seq_label = QLabel("Stored sequence:")
         db_seq_label.setStyleSheet(f"color: {palette.fg};")
         db_seq_layout.addWidget(db_seq_label)
         self._db_sequences_combo = QComboBox()
@@ -443,7 +437,7 @@ class InputPage(ScrollableFrame):
         use_btn = QPushButton("Use as Variant base")
         use_btn.setProperty("role", "primary")
         use_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        use_btn.setToolTip("Load the selected database sequence's DNA as the Variant base template")
+        use_btn.setToolTip("Load the selected stored sequence's DNA as the Variant base template")
         use_btn.clicked.connect(self._use_db_sequence)
         db_seq_layout.addWidget(use_btn)
         refresh_db_btn = QPushButton("Refresh")
@@ -451,6 +445,45 @@ class InputPage(ScrollableFrame):
         refresh_db_btn.clicked.connect(self._refresh_db_sequences)
         db_seq_layout.addWidget(refresh_db_btn)
         lay.addWidget(db_seq)
+
+        # Fetch the Variant base from a remote sequence database (PDB / UniProt / UniParc).
+        # These are the page-level provenance fields the workflow reads.
+        fetch_row = QWidget()
+        fetch_row_lay = QHBoxLayout(fetch_row)
+        fetch_row_lay.setContentsMargins(0, 4, 0, 0)
+        fetch_row_lay.setSpacing(8)
+        fetch_row_lay.addWidget(QLabel("Fetch Variant base:"))
+        self._pdb_edit = QLineEdit(parent=tab)
+        self._pdb_edit.setPlaceholderText("PDB, e.g. 4HHB")
+        self._pdb_edit.setFixedWidth(round(90 * s))
+        self._pdb_edit.textChanged.connect(self._on_identifier_changed)
+        self._uniprot_edit = QLineEdit(parent=tab)
+        self._uniprot_edit.setPlaceholderText("UniProt, e.g. P68871")
+        self._uniprot_edit.setFixedWidth(round(90 * s))
+        self._uniprot_edit.textChanged.connect(self._on_identifier_changed)
+        self._uniparc_edit = QLineEdit(parent=tab)
+        self._uniparc_edit.setPlaceholderText("UniParc, e.g. P68871")
+        self._uniparc_edit.setFixedWidth(round(90 * s))
+        self._uniparc_edit.textChanged.connect(self._on_identifier_changed)
+        for edit in (self._pdb_edit, self._uniprot_edit, self._uniparc_edit):
+            fetch_row_lay.addWidget(edit)
+        fetch_btn = QPushButton("Fetch")
+        fetch_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        fetch_btn.setToolTip(
+            "Retrieve the Variant base sequence from the RCSB (PDB), UniProt, or UniParc "
+            "and load it as the template for a new mutation series."
+        )
+        fetch_btn.clicked.connect(
+            lambda: self._fetch_from_edits(
+                self._pdb_edit,
+                self._uniprot_edit,
+                self._uniparc_edit,
+                lambda seq, name: self._apply_sequence(seq, source=name, new_sequence_name=name, keep_identifiers=True),
+            )
+        )
+        fetch_row_lay.addWidget(fetch_btn)
+        fetch_row_lay.addStretch(1)
+        lay.addWidget(fetch_row)
 
         lay.addStretch(1)
         return tab

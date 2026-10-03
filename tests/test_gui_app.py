@@ -346,23 +346,28 @@ def test_input_page_has_three_wizard_tabs(app_instance, qapp) -> None:
 
 
 def test_input_page_path_ii_is_from_database_selector(app_instance, qapp) -> None:
-    """The center tab is 'From Database': a selector, with no visible sequence/plasmid upload."""
+    """The center tab is 'From Database': a stored-sequence selector + remote fetch fields."""
     from primut.gui.pages.input_page import InputPage
 
     page = app_instance._page("InputPage")
     assert isinstance(page, InputPage)
-    # The "From Database" tab (index 1) shows the database sequence selector.
+    # The "From Database" tab (index 1) shows the stored-sequence selector.
     assert page._base_tabs.tabText(1) == "2 · From Database"
     assert page._db_sequences_combo is not None
-    # The raw-sequence box and identifier fields exist (shared state) but are hidden —
-    # the tab no longer offers a sequence/plasmid upload UI.
+    # The raw-sequence box is page-level state (hidden); the loaded sequence is shown
+    # in the shared sequence view. The PDB / UniProt / UniParc fetch fields are visible.
     assert page._dna_box is not None and not page._dna_box.isVisible()
-    assert page._pdb_edit is not None and not page._pdb_edit.isVisible()
-    assert page._uniprot_edit is not None and not page._uniprot_edit.isVisible()
-    # Switching to the tab reveals the selector (within the active tab page).
+    assert page._pdb_edit is not None
+    assert page._uniprot_edit is not None
+    assert page._uniparc_edit is not None
+    # Switching to the tab reveals the selector and the fetch fields.
     page._base_tabs.setCurrentIndex(1)
     qapp.processEvents()
-    assert page._db_sequences_combo.isVisibleTo(page._base_tabs.currentWidget())
+    current = page._base_tabs.currentWidget()
+    assert page._db_sequences_combo.isVisibleTo(current)
+    assert page._pdb_edit.isVisibleTo(current)
+    assert page._uniprot_edit.isVisibleTo(current)
+    assert page._uniparc_edit.isVisibleTo(current)
 
 
 def test_input_page_path_i_has_fetch_controls(app_instance, qapp) -> None:
@@ -431,6 +436,35 @@ def test_input_page_fetch_from_edits_requires_an_id(app_instance, qapp) -> None:
     )
     qapp.processEvents()
     assert "Enter" in page._status_label.text() or "PDB" in page._status_label.text()
+
+
+def test_input_page_path_ii_fetch_applies_as_variant_base(app_instance, qapp) -> None:
+    """Fetching in the From Database tab loads the sequence as the Variant base (via _apply_sequence)."""
+    from unittest.mock import patch
+
+    from primut.gui.pages.input_page import InputPage
+
+    page = app_instance._page("InputPage")
+    assert isinstance(page, InputPage)
+    page._pdb_edit.setText("4HHB")
+
+    # Run the (normally background) fetch synchronously with a mocked network fetch.
+    def sync_run(func, on_done, on_error, *args, **kwargs):
+        try:
+            on_done(func())
+        except Exception as exc:  # pragma: no cover - error path
+            on_error(exc)
+
+    apply_cb = lambda seq, name: page._apply_sequence(  # noqa: E731
+        seq, source=name, new_sequence_name=name, keep_identifiers=True
+    )
+    with patch("primut.core.fetch.fetch_pdb_sequences", return_value=["MKVLANF" * 4]):
+        with patch.object(app_instance, "_run_in_background", side_effect=sync_run):
+            page._fetch_from_edits(page._pdb_edit, page._uniprot_edit, page._uniparc_edit, apply_cb)
+    qapp.processEvents()
+    # The fetched sequence is loaded as the Variant base (protein stored for reference).
+    assert "MKVLANF" in page._dna_box.get_content()
+    assert page._last_dna
 
 
 def test_input_page_path_i_select_gene_and_done_saves_wt(app_instance, qapp) -> None:
