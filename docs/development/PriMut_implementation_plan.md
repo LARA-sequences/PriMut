@@ -41,7 +41,7 @@ src/primut/
 │   ├── correction.py        # Correction workflow: missing-mutation detection + re-iteration pathway  [pure Python]
 │   ├── alignment.py         # Pairwise alignment + mutation extraction from FASTA  [biopython]
 │   ├── variant_sequence.py  # Build variant protein sequences (Variant base translate + apply mutations) for the alignment  [pure Python]
-│   ├── vector_map.py        # Plasmid/vector parsing (Biopython) + circular flanking DNA + insertion template  [biopython]
+│   ├── plasmid_map.py       # Plasmid/vector parsing (Biopython) + circular flanking DNA + insertion template  [biopython]
 │   ├── graph_svg.py         # Strategy diagrams (primer design, build-order DAG, SLiCE) as pure SVG strings  [pure Python]
 │   └── config.py            # ConfigManager: persistent key-value settings  [pydantic]
 │
@@ -73,7 +73,7 @@ src/primut/
 │   ├── residue_colors.py    # Per-residue colour schemes for the sequence view  [pure Python]
 │   ├── alignment_colors.py  # Alignment colour schemes (residue / conservation)  [pure Python]
 │   ├── alignment_view.py    # High-performance (QPixmap-cached) variant alignment widget  [PySide6]
-│   ├── vector_map_widget.py # Zoomable circular vector map: wheel-zoom + click-to-set insertion point  [PySide6]
+│   ├── plasmid_map_widget.py # Zoomable circular plasmid map: wheel-rotate + Shift/Ctrl periphery-zoom + click-to-set  [PySide6]
 │   ├── display.py           # Pre-flight display probe (check_display / diagnose_display)
 │   ├── help_content.py      # Context-sensitive per-page help HTML (primut:// links)
 │   ├── widgets.py           # Shared widgets (ScrollableFrame, StatusBadge, SvgImageWidget, ProtocolHtmlView, HelpPanel, etc.)
@@ -1099,7 +1099,7 @@ Every selection is saved to `ConfigManager` on change and applied live (the alig
 - **Auto-commit on sequence change:** fetching, pasting, or uploading a new sequence stores the previous sequence's variants in the databank (labels include the sequence, e.g. `4HHB-01`) and clears all inputs; committing is idempotent (deduped by sequence name + mutation set)
 - **Prefix auto-default:** the variant prefix tracks the PDB code / UniProt accession (PDB preferred) while the user has not manually edited it
 - **Project name field** (new): groups the run's variants in the databank. Defaults to the sequence name (PDB/UniProt) when left blank; `_commit_variants()` tags each stored variant with `project=self._project_name()`.
-- **Vector / plasmid section** (spec §2.6): an **Upload vector map** button (GenBank/EMBL/FASTA), a **zoomable circular `VectorMapWidget`** (scroll-wheel zoom, click-to-set insertion point), and an insertion-point label. When a vector + insertion point are set, `_capture_vector_flanks()` computes the upstream/downstream vector flanks (length `config.vector_flank_bases`, default 30 bp) and the workflow designs the first/last primers against them via `PrimerGenerator.generate_insertion_primers(gene, upstream, downstream, mutations)` instead of the plain `generate_primers`.
+- **Vector / plasmid section** (spec §2.6): an **Upload vector map** button (GenBank/EMBL/FASTA), a **zoomable circular `PlasmidMapWidget`** (scroll-wheel rotates, Shift+wheel / Ctrl ± zoom the periphery, click-to-set insertion point; three rings — features, DNA, codon-aligned protein — with trapeze bases), and an insertion-point label. When a vector + insertion point are set, `_capture_vector_flanks()` computes the upstream/downstream vector flanks (length `config.vector_flank_bases`, default 30 bp) and the workflow designs the first/last primers against them via `PrimerGenerator.generate_insertion_primers(gene, upstream, downstream, mutations)` instead of the plain `generate_primers`.
 - Parameters: Max mutations per step (1 or 2), Variant prefix, Skip databank checkbox, Protocol mode (standard / colony-based)
 - **Saved workflows row** (spec §5): a combo of `workflow_io.list_workflows(...)` names with **Recall** / **Delete** / **Refresh** buttons — recalling populates every input field from the stored payload and re-shows the saved protocol via `app.recall_workflow(name)`
 - Action buttons: Run Complete Workflow, Undo Last Change
@@ -1128,17 +1128,17 @@ def _run_workflow(self) -> None:
 4. **Write `primer_sets.json`** into the output directory and point `app.output_dir` at it, so the Primer page lists this run's sets and "Open HTML in browser" finds the exported file; the Primer page is refreshed.
 5. Status: "Workflow complete — saved as '…'. N new variant(s) stored in the databank. Protocol shown below; files in …".
 
-### 6.5a `src/primut/gui/vector_map_widget.py`
+### 6.5a `src/primut/gui/plasmid_map_widget.py`
 
-**Zoomable circular vector map (`VectorMapWidget`)** — the interactive control for choosing the gene-insertion point (spec §2.6):
+**Zoomable circular plasmid map (`PlasmidMapWidget`)** — the interactive control for choosing the gene-insertion point (spec §2.6):
 
 - `set_plasmid(Plasmid)` loads a Biopython-parsed plasmid (sequence length, circularity, annotated features).
 - **Rendering** (`paintEvent`): three concentric **rings** — the **outer arc** is the annotated gene features (coloured by feature type, labelled when the arc is wide enough), the **middle arc** is the plasmid **DNA** sequence, and the **inner arc** is the highlighted gene's **translated protein**. Each base / residue is drawn as a small **trapezoid** oriented along the circle (its long edge follows the ring's tangent, so the letters read around the ring) and coloured with the configured **alignment colour scheme** (`set_alignment_scheme`, same palette as the variant-alignment view — base palette for DNA, amino-acid palette for protein), so the map and the alignment share one colour language. The protein ring is **codon-aligned**: each amino-acid letter is placed directly **under the three codon bases** that encode it (amino-acid `i` sits at the DNA position `gene_start + 3i + 1.5`, the centre of its codon), so the protein ring reads in frame with the DNA ring. Also drawn: the backbone circle (on the outer ring), an origin tick at position 0 (top), the plasmid name/length in the centre, and a marker (line + dot + `base (pos N)` label) at the current insertion position.
 - **Rotate / zoom** (`wheelEvent`, `keyPressEvent`): the **scroll wheel rotates the plasmid** clockwise (scroll up) or counter-clockwise (scroll down) so the map can be spun around to read the sequence. **Shift + scroll wheel** (or **Ctrl +** / **Ctrl −**) **zooms the periphery** in/out (×1.2 per step, `_MIN_ZOOM`…`_MAX_ZOOM`) — the outer (gene) ring moves outward, the inner (protein) ring moves inward, the letters grow, and once zoomed in past the overview a **contiguous, readable window** of the sequence is stretched to fill the circle (the *periphery* is magnified so the bases / protein are legible; in the overview the whole plasmid is mapped and dense sequences are decimated). **Double-click** resets the view to the overview. Feature arcs, the origin tick and the insertion marker are clipped to the visible window so they stay aligned with the (rotated, magnified) sequence ring.
 - **Click-to-select** (`mousePressEvent`): a left-click inside the ring band maps the pixel → clockwise-from-top angle (under the current rotated, magnified window) → 0-based sequence position and emits `position_selected(int)`; the band from just inside the inner ring to a little outside the outer ring is the (forgiving) hit target.
-- `set_insertion_position(int)` / `insertion_position()` / `plasmid()` / `alignment_scheme()` / `set_alignment_scheme(scheme)` / `rotation()` / `set_rotation(deg)` / `is_rotating()` / `reset_view()` accessors.
+- `set_insertion_position(int)` / `insertion_position()` / `plasmid()` / `alignment_scheme()` / `set_alignment_scheme(scheme)` / `rotation()` / `set_rotation(deg)` / `is_rotating()` / `zoom_factor()` / `reset_view()` accessors; `set_show_bases(bool)` toggles the DNA ring, and `set_selected_gene(start, end, colour, label)` + `set_gene_protein(str)` drive the highlighted-gene arc and its codon-aligned protein ring.
 
-The parsing is delegated to the well-tested **Biopython** (`primut.core.vector_map`); this widget provides the zoom + click interaction that no maintained off-the-shelf package offers (Biopython's `Bio.Graphics` is static-only). Rendering is DPI-aware (scaled font/pen sizes via `theme.scale_factor()`).
+The parsing is delegated to the well-tested **Biopython** (`primut.core.plasmid_map`); this widget provides the rotate / zoom / click interaction that no maintained off-the-shelf package offers (Biopython's `Bio.Graphics` is static-only). Rendering is DPI-aware (scaled font/pen sizes via `theme.scale_factor()`).
 
 ### 6.6 `src/primut/gui/pages/databank_page.py`
 
