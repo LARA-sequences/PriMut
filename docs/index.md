@@ -28,6 +28,7 @@ contributing
 
 development/PriMut_architecture
 development/PriMut_software_specification
+development/primer_design_rules
 development/PriMut_manual_test_checklist
 ```
 
