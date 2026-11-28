@@ -2,7 +2,7 @@
   "version": 2,
   "sessionId": "session-21778da9-8982-4613-a5e3-3f5d11a2a103",
   "cwd": "/lair/source/projects/science/bioinformatics/primut",
-  "updatedAt": 1790770879650,
+  "updatedAt": 1791123527493,
   "checkpoints": [
     {
       "turn": 1,
@@ -803,6 +803,541 @@
         "examples/sequence/pET26a_3FCR_4M.gb"
       ],
       "truncated": false
+    },
+    {
+      "turn": 57,
+      "commit": "6bbb5cfb992f79fadf538f02943a74ecd265bd90",
+      "parent": "141d54c33f28b1ba7f7a2e2acb81263d4bbe8684",
+      "time": 1790774835984,
+      "untracked": [
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "af4917eabd49e7e8f509eaf5f0b7b6ce107f0eea",
+        "time": 1790776483158
+      }
+    },
+    {
+      "turn": 58,
+      "commit": "6de32217de40e18c17dc485d720e2d6e10e018cb",
+      "parent": "af4917eabd49e7e8f509eaf5f0b7b6ce107f0eea",
+      "time": 1790786111839,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "9032be551c7b86cd608ab8d2a47bf3d025599554",
+        "time": 1790788417683
+      }
+    },
+    {
+      "turn": 59,
+      "commit": "9032be551c7b86cd608ab8d2a47bf3d025599554",
+      "parent": "9032be551c7b86cd608ab8d2a47bf3d025599554",
+      "time": 1790800500718,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "17415f23e18e92fd822cafe1b887da5ca598dab4",
+        "time": 1790801616620
+      }
+    },
+    {
+      "turn": 60,
+      "commit": "17415f23e18e92fd822cafe1b887da5ca598dab4",
+      "parent": "17415f23e18e92fd822cafe1b887da5ca598dab4",
+      "time": 1790801616627,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "e40821e849629f69799ed347edfa8185048a13f8",
+        "time": 1790802719114
+      }
+    },
+    {
+      "turn": 61,
+      "commit": "e40821e849629f69799ed347edfa8185048a13f8",
+      "parent": "e40821e849629f69799ed347edfa8185048a13f8",
+      "time": 1790802719126,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "aa25973fdb018a3d03a6456e9425f8fdb0ecf321",
+        "time": 1790803524283
+      }
+    },
+    {
+      "turn": 62,
+      "commit": "aa25973fdb018a3d03a6456e9425f8fdb0ecf321",
+      "parent": "aa25973fdb018a3d03a6456e9425f8fdb0ecf321",
+      "time": 1790803524292,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "e0b05c6cf4f55262de0cfaf8818499c090416c5a",
+        "time": 1790804065535
+      }
+    },
+    {
+      "turn": 63,
+      "commit": "e0b05c6cf4f55262de0cfaf8818499c090416c5a",
+      "parent": "e0b05c6cf4f55262de0cfaf8818499c090416c5a",
+      "time": 1790804065542,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "6504955901e5e7b9478889f9d0016a950259e457",
+        "time": 1790804346799
+      }
+    },
+    {
+      "turn": 64,
+      "commit": "6504955901e5e7b9478889f9d0016a950259e457",
+      "parent": "6504955901e5e7b9478889f9d0016a950259e457",
+      "time": 1790804346809,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "c4ff24bddc074acd83cd9a4ddaa6fd98bd887a1c",
+        "time": 1790806130081
+      }
+    },
+    {
+      "turn": 65,
+      "commit": "c4ff24bddc074acd83cd9a4ddaa6fd98bd887a1c",
+      "parent": "c4ff24bddc074acd83cd9a4ddaa6fd98bd887a1c",
+      "time": 1790806130089,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "12e96b5815738250a7bfa87be328742d6d5e83f1",
+        "time": 1790806630302
+      }
+    },
+    {
+      "turn": 66,
+      "commit": "12e96b5815738250a7bfa87be328742d6d5e83f1",
+      "parent": "12e96b5815738250a7bfa87be328742d6d5e83f1",
+      "time": 1790806630311,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "99157686fbea903d819575aa077d9f5f08657fac",
+        "time": 1790833555837
+      }
+    },
+    {
+      "turn": 67,
+      "commit": "99157686fbea903d819575aa077d9f5f08657fac",
+      "parent": "99157686fbea903d819575aa077d9f5f08657fac",
+      "time": 1790847819024,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "072a4f91b7da9e0659ed2c53e0ee49286680206c",
+        "time": 1790854566402
+      }
+    },
+    {
+      "turn": 68,
+      "commit": "072a4f91b7da9e0659ed2c53e0ee49286680206c",
+      "parent": "072a4f91b7da9e0659ed2c53e0ee49286680206c",
+      "time": 1790854566410,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "005c73b30d7779e983718519b978fb8f0030f385",
+        "time": 1790855769009
+      }
+    },
+    {
+      "turn": 69,
+      "commit": "005c73b30d7779e983718519b978fb8f0030f385",
+      "parent": "005c73b30d7779e983718519b978fb8f0030f385",
+      "time": 1791041836017,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "0cf55c89e6990582c426c98d2f21264b2b9b6ca5",
+        "time": 1791043036066
+      }
+    },
+    {
+      "turn": 70,
+      "commit": "0cf55c89e6990582c426c98d2f21264b2b9b6ca5",
+      "parent": "0cf55c89e6990582c426c98d2f21264b2b9b6ca5",
+      "time": 1791043036079,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "75640858569f32384ad59954d0c1c9bbfcef0535",
+        "time": 1791043895958
+      }
+    },
+    {
+      "turn": 71,
+      "commit": "75640858569f32384ad59954d0c1c9bbfcef0535",
+      "parent": "75640858569f32384ad59954d0c1c9bbfcef0535",
+      "time": 1791048334073,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "94f6bb5766419349dcd676cb66f99462d83ba803",
+        "time": 1791049460435
+      }
+    },
+    {
+      "turn": 72,
+      "commit": "94f6bb5766419349dcd676cb66f99462d83ba803",
+      "parent": "94f6bb5766419349dcd676cb66f99462d83ba803",
+      "time": 1791049460446,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "bfbe420da2e350e742a1da32280d21b7ca631ba2",
+        "time": 1791049819781
+      }
+    },
+    {
+      "turn": 73,
+      "commit": "bfbe420da2e350e742a1da32280d21b7ca631ba2",
+      "parent": "bfbe420da2e350e742a1da32280d21b7ca631ba2",
+      "time": 1791049819796,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "3c9c6caf5fcdbd50df8cc51410d8107a9185a60c",
+        "time": 1791051649691
+      }
+    },
+    {
+      "turn": 74,
+      "commit": "3c9c6caf5fcdbd50df8cc51410d8107a9185a60c",
+      "parent": "3c9c6caf5fcdbd50df8cc51410d8107a9185a60c",
+      "time": 1791051649698,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "b5f4776a09f1c662a44e4522d868ca448e5343a2",
+        "time": 1791052586531
+      }
+    },
+    {
+      "turn": 75,
+      "commit": "b5f4776a09f1c662a44e4522d868ca448e5343a2",
+      "parent": "b5f4776a09f1c662a44e4522d868ca448e5343a2",
+      "time": 1791052586543,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "8f56709137fba4f274663c610b71adff8c41bf10",
+        "time": 1791054091487
+      }
+    },
+    {
+      "turn": 76,
+      "commit": "8f56709137fba4f274663c610b71adff8c41bf10",
+      "parent": "8f56709137fba4f274663c610b71adff8c41bf10",
+      "time": 1791054091494,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "2252bd288fc5ec9f21080090e4b21fd76fe8b3bb",
+        "time": 1791054880808
+      }
+    },
+    {
+      "turn": 77,
+      "commit": "2252bd288fc5ec9f21080090e4b21fd76fe8b3bb",
+      "parent": "2252bd288fc5ec9f21080090e4b21fd76fe8b3bb",
+      "time": 1791055480616,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "665a54c8bf6c50e5e490d69122f5efa16edea4a8",
+        "time": 1791056699154
+      }
+    },
+    {
+      "turn": 78,
+      "commit": "665a54c8bf6c50e5e490d69122f5efa16edea4a8",
+      "parent": "665a54c8bf6c50e5e490d69122f5efa16edea4a8",
+      "time": 1791056699161,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "36f155df04ee1c64d9975636f032fdeb8b1d4da7",
+        "time": 1791057331218
+      }
+    },
+    {
+      "turn": 79,
+      "commit": "36f155df04ee1c64d9975636f032fdeb8b1d4da7",
+      "parent": "36f155df04ee1c64d9975636f032fdeb8b1d4da7",
+      "time": 1791057331233,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "334f468eca1dde78d347c4b4398af04103493135",
+        "time": 1791057614759
+      }
+    },
+    {
+      "turn": 80,
+      "commit": "334f468eca1dde78d347c4b4398af04103493135",
+      "parent": "334f468eca1dde78d347c4b4398af04103493135",
+      "time": 1791057614768,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "20261003_mutagenesis_protocol.html",
+        "20261003_mutagenesis_protocol.pdf",
+        "20261003_primer_sets.json",
+        "20261003_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "cbc48c5b50c18c28ca35fd15477c62151a43c703",
+        "time": 1791058557596
+      }
+    },
+    {
+      "turn": 81,
+      "commit": "cbc48c5b50c18c28ca35fd15477c62151a43c703",
+      "parent": "cbc48c5b50c18c28ca35fd15477c62151a43c703",
+      "time": 1791058557607,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "20261003_mutagenesis_protocol.html",
+        "20261003_mutagenesis_protocol.pdf",
+        "20261003_primer_sets.json",
+        "20261003_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "c629aabc5e65ef0f574ea7c0a5798d312c6feca4",
+        "time": 1791058894771
+      }
+    },
+    {
+      "turn": 82,
+      "commit": "7a2fb793381b0f4181eb31a8c850f93be3ba01cb",
+      "parent": "c629aabc5e65ef0f574ea7c0a5798d312c6feca4",
+      "time": 1791122966522,
+      "untracked": [
+        "20260930_3FCR_mutagenesis_protocol.html",
+        "20260930_3FCR_mutagenesis_protocol.pdf",
+        "20260930_3FCR_primer_sets.json",
+        "20260930_3FCR_protocol_data.json",
+        "20261003_3FCR_mutagenesis_protocol.html",
+        "20261003_3FCR_mutagenesis_protocol.pdf",
+        "20261003_3FCR_primer_sets.json",
+        "20261003_3FCR_protocol_data.json",
+        "20261003_mutagenesis_protocol.html",
+        "20261003_mutagenesis_protocol.pdf",
+        "20261003_primer_sets.json",
+        "20261003_protocol_data.json",
+        "alignment_conservation.png",
+        "alignment_full.png",
+        "alignment_selected.png",
+        "src/PriMut_old/primer_core.py",
+        "src/PriMut_old/primer_gui.py",
+        "src/PriMut_old/primer_io.py"
+      ],
+      "truncated": false,
+      "after": {
+        "commit": "9e0c9bbc5edab7d345f650401fe8842ae4b9f3f6",
+        "time": 1791123527004
+      }
     }
   ],
   "rolls": [],
